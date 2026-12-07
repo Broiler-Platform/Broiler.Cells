@@ -15,6 +15,7 @@ using Broiler.Hosting.Windows.Input;
 using Broiler.Input;
 using Broiler.Input.Keyboard;
 using Broiler.Input.Mouse;
+using Broiler.Native.Windows;
 using Broiler.UI;
 using Broiler.UI.Standard;
 using Broiler.UI.Tooltip.Standard;
@@ -25,15 +26,6 @@ namespace Broiler.Cells.Windows;
 
 internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiImageHost, IUiWindowHost, IUiClipboardHost
 {
-    [DllImport("user32.dll", ExactSpelling = true)]
-    private static extern nint LoadCursorW(nint hInstance, nint lpCursorName);
-
-    [DllImport("user32.dll", ExactSpelling = true)]
-    private static extern nint SetCursor(nint hCursor);
-
-    [DllImport("user32.dll", ExactSpelling = true)]
-    private static extern short GetKeyState(int virtualKey);
-
     private nint _activeCursorHandle;
     private readonly List<CellsHostWindow> _dialogWindows = [];
     private WindowsClipboard? _clipboard;
@@ -156,8 +148,8 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
     {
         if (request.Placement.IsEmpty || owner.NativeHandle == 0)
             return request;
-        var origin = default(NativePoint);
-        if (!ClientToScreen(owner.NativeHandle, ref origin))
+        var origin = default(WindowNative.POINT);
+        if (!WindowNative.ClientToScreen(owner.NativeHandle, ref origin))
             return request;
         double scale = owner.DpiScale > 0 ? owner.DpiScale : 1;
         var placement = request.Placement;
@@ -175,17 +167,6 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
     }
 
     void IUiClipboardHost.SetText(string text) => _clipboard?.SetText(text);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NativePoint
-    {
-        public int X;
-        public int Y;
-    }
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool ClientToScreen(nint hwnd, ref NativePoint point);
 
     BImageHandle IUiImageHost.CreateImage(ReadOnlySpan<byte> encodedImage)
     {
@@ -263,11 +244,11 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
         // the current Windows message so Ctrl/Shift header selection reaches the grid.
         var input = _input.FromPointerButton(e);
         InputModifiers modifiers = InputModifiers.None;
-        if (GetKeyState(0x11) < 0)
+        if (WindowNative.GetKeyState(0x11) < 0)
             modifiers |= InputModifiers.Control;
-        if (GetKeyState(0x10) < 0)
+        if (WindowNative.GetKeyState(0x10) < 0)
             modifiers |= InputModifiers.Shift;
-        if (GetKeyState(0x12) < 0)
+        if (WindowNative.GetKeyState(0x12) < 0)
             modifiers |= InputModifiers.Alt;
 
         MouseButtons buttons = MouseButtons.None;
@@ -295,22 +276,22 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
     {
         nint cursor = shape switch
         {
-            UiCursorShape.ResizeHorizontal => LoadCursorW(0, 32644),
-            UiCursorShape.ResizeVertical => LoadCursorW(0, 32645),
-            UiCursorShape.Hand => LoadCursorW(0, 32649),
-            UiCursorShape.Text => LoadCursorW(0, 32513),
-            UiCursorShape.Wait => LoadCursorW(0, 32514),
-            _ => LoadCursorW(0, 32512),
+            UiCursorShape.ResizeHorizontal => WindowNative.LoadCursor(0, 32644),
+            UiCursorShape.ResizeVertical => WindowNative.LoadCursor(0, 32645),
+            UiCursorShape.Hand => WindowNative.LoadCursor(0, 32649),
+            UiCursorShape.Text => WindowNative.LoadCursor(0, 32513),
+            UiCursorShape.Wait => WindowNative.LoadCursor(0, 32514),
+            _ => WindowNative.LoadCursor(0, 32512),
         };
         _activeCursorHandle = cursor;
-        SetCursor(cursor);
+        WindowNative.SetCursor(cursor);
     }
 
     protected override void OnNativeWindowMessage(nint hwnd, uint message, nint wParam, nint lParam)
     {
         if (message == 0x0020 /* WM_SETCURSOR */ && _activeCursorHandle != 0)
         {
-            SetCursor(_activeCursorHandle);
+            WindowNative.SetCursor(_activeCursorHandle);
         }
 
         base.OnNativeWindowMessage(hwnd, message, wParam, lParam);

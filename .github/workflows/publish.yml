@@ -29,6 +29,10 @@ on:
         description: Keep the release private for review; false publishes the prerelease.
         type: boolean
         default: true
+      release_label:
+        description: Optional release line label recorded in the release notes (e.g. Bluebird - Preview 0).
+        type: string
+        default: ''
   workflow_call:
     inputs:
       version-suffix:
@@ -55,6 +59,10 @@ on:
         description: Keep the release private for review; false publishes the prerelease.
         type: boolean
         default: true
+      release_label:
+        description: Optional release line label recorded in the release notes (e.g. Bluebird - Preview 0).
+        type: string
+        default: ''
     outputs:
       version:
         value: ${{ jobs.version.outputs.version }}
@@ -223,6 +231,16 @@ jobs:
             if [ -f "${doc%.xml}.dll" ]; then rm "$doc"; fi
           done
           echo "$(find "$OUT" -type f | wc -l) files in the framework-dependent output."
+
+      - name: Verify Linux x64 startup smoke (headless + Xvfb)
+        if: matrix.rid == 'linux-x64'
+        run: |
+          chmod +x "$OUT/${{ matrix.executable }}"
+          "$OUT/${{ matrix.executable }}" --help > /dev/null
+          "$OUT/${{ matrix.executable }}" --offscreen --duration-ms=300
+          if command -v xvfb-run > /dev/null 2>&1; then
+            xvfb-run --auto-servernum "$OUT/${{ matrix.executable }}" --window --no-input --duration-ms=300
+          fi
 
       - name: Upload
         uses: actions/upload-artifact@v7
@@ -420,6 +438,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ANDROID_SIGNING_CERT_SHA256: ${{ needs.android.outputs.signing-certificate-sha256 }}
+          RELEASE_LABEL: ${{ inputs.release_label }}
         run: bash eng/release-draft.sh "$VERSION" artifacts
 
       - name: Summary

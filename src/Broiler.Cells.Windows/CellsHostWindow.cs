@@ -111,7 +111,7 @@ internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindow
         if (IsDisposed || NativeHandle == IntPtr.Zero)
             return;
 
-        SetForegroundWindow(NativeHandle);
+        Broiler.Native.Windows.WindowNative.SetForegroundWindow(NativeHandle);
         InvalidateIfAlive();
     }
 
@@ -228,8 +228,4 @@ internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindow
 
     private static int ToClientExtent(double requested, int fallback) =>
         requested > 1 ? (int)Math.Round(requested) : fallback;
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetForegroundWindow(IntPtr hwnd);
 }

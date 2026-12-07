@@ -1,6 +1,17 @@
 <Solution>
-  <Project Path="src/Broiler.Cells.Controls/Broiler.Cells.Controls.csproj" />
-  <Project Path="src/Broiler.Cells.Core/Broiler.Cells.Core.csproj" />
-  <Project Path="src/Broiler.Cells.UI/Broiler.Cells.UI.csproj" />
+  <Configurations>
+    <BuildType Name="Debug" />
+    <BuildType Name="Release" />
+    <BuildType Name="WebPublish-Release" />
+  </Configurations>
+  <Project Path="src/Broiler.Cells.Controls/Broiler.Cells.Controls.csproj">
+    <BuildType Solution="WebPublish-Release|*" Project="Release" />
+  </Project>
+  <Project Path="src/Broiler.Cells.Core/Broiler.Cells.Core.csproj">
+    <BuildType Solution="WebPublish-Release|*" Project="Release" />
+  </Project>
+  <Project Path="src/Broiler.Cells.UI/Broiler.Cells.UI.csproj">
+    <BuildType Solution="WebPublish-Release|*" Project="Release" />
+  </Project>
   <Project Path="src/Broiler.Cells.WebAssembly/Broiler.Cells.WebAssembly.csproj" />
 </Solution>

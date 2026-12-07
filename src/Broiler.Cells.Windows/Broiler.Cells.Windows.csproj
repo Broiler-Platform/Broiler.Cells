@@ -13,6 +13,7 @@
     <ProjectReference Include="../Broiler.Cells.UI/Broiler.Cells.UI.csproj" />
     <PackageReference Include="Broiler.Graphics.Windows" />
     <PackageReference Include="Broiler.Hosting.Windows" />
+    <PackageReference Include="Broiler.Native.Windows" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Broiler.Cells.Tests" />

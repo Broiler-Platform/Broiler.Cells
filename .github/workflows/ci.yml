@@ -122,10 +122,12 @@ jobs:
             rid: win-x64
             project: src/Broiler.Cells.Windows/Broiler.Cells.Windows.csproj
             configuration: Release-Windows
+            executable: Broiler.Cells.Windows.exe
           - os: ubuntu-24.04
             rid: linux-x64
             project: src/Broiler.Cells.Linux/Broiler.Cells.Linux.csproj
             configuration: Release-Linux
+            executable: Broiler.Cells.Linux
 
     steps:
       - name: Check out
@@ -136,7 +138,15 @@ jobs:
 
       - name: Install the NativeAOT prerequisites
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev xvfb
 
       - name: Publish
-        run: dotnet publish ${{ matrix.project }} -c ${{ matrix.configuration }} -p:PublishAot=true
+        run: dotnet publish ${{ matrix.project }} -c ${{ matrix.configuration }} -p:PublishAot=true -o artifacts/publish/${{ matrix.rid }}
+
+      - name: Verify Linux x64 startup smoke (headless + Xvfb)
+        if: matrix.rid == 'linux-x64'
+        run: |
+          chmod +x "artifacts/publish/${{ matrix.rid }}/${{ matrix.executable }}"
+          "artifacts/publish/${{ matrix.rid }}/${{ matrix.executable }}" --help > /dev/null
+          "artifacts/publish/${{ matrix.rid }}/${{ matrix.executable }}" --offscreen --duration-ms=300
+          xvfb-run --auto-servernum "artifacts/publish/${{ matrix.rid }}/${{ matrix.executable }}" --window --no-input --duration-ms=300
