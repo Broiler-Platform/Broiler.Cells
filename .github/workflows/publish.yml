@@ -174,6 +174,10 @@ jobs:
         if: runner.os == 'Linux' && matrix.variant == 'self-contained'
         run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
 
+      - name: Install Linux X11/OpenGL smoke-test prerequisites
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb libegl1 libgl1 libgles2 libgl1-mesa-dri
+
       # self-contained: PublishAot implies self-contained and trimmed - one native binary,
       # no .NET runtime to install. framework-dependent: PublishAot is switched off and
       # the output runs on an installed runtime.
