@@ -4,13 +4,13 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="Broiler.Documents" Version="0.1.0-preview.52" />
-    <PackageVersion Include="Broiler.Documents.Model" Version="0.1.0-preview.52" />
-    <PackageVersion Include="Broiler.Documents.Xlsx" Version="0.1.0-preview.52" />
-    <PackageVersion Include="Broiler.Documents.Ods" Version="0.1.0-preview.52" />
-    <PackageVersion Include="Broiler.Documents.Csv" Version="0.1.0-preview.52" />
-    <PackageVersion Include="Broiler.Documents.Pagination" Version="0.1.0-preview.52" />
-    <PackageVersion Include="Broiler.Documents.Pdf" Version="0.1.0-preview.52" />
-    <PackageVersion Include="Broiler.Documents.Html" Version="0.1.0-preview.52" />
+    <PackageVersion Include="Broiler.Documents.Model" Version="0.1.0-preview.39" />
+    <PackageVersion Include="Broiler.Documents.Xlsx" Version="0.1.0-preview.39" />
+    <PackageVersion Include="Broiler.Documents.Ods" Version="0.1.0-preview.39" />
+    <PackageVersion Include="Broiler.Documents.Csv" Version="0.1.0-preview.39" />
+    <PackageVersion Include="Broiler.Documents.Pagination" Version="0.1.0-preview.39" />
+    <PackageVersion Include="Broiler.Documents.Pdf" Version="0.1.0-preview.40" />
+    <PackageVersion Include="Broiler.Documents.Html" Version="0.1.0-preview.39" />
     <PackageVersion Include="Broiler.UI.PrintDialog.Standard" Version="0.1.0-preview.36" />
     <PackageVersion Include="Broiler.Graphics" Version="0.1.0-preview.20" />
     <PackageVersion Include="Broiler.Graphics.Windows" Version="0.1.0-preview.20" />
