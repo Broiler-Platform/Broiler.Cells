@@ -1144,7 +1144,7 @@ public sealed class SheetModel
             var before = GetStoredContent(row, column);
             _content[pos] = before with
             {
-                Value = CellValue.FromText(next),
+                Value = next.Length == 0 ? CellValue.Empty : CellValue.FromText(next),
                 Input = next,
                 Formula = null,
                 CachedText = null
@@ -1209,7 +1209,7 @@ public sealed class SheetModel
 
         _values.TryGetValue(position, out string? text);
         text ??= string.Empty;
-        return new CellContent(CellValue.FromText(text), text, ColumnSpan: defCs, RowSpan: defRs);
+        return new CellContent(text.Length == 0 ? CellValue.Empty : CellValue.FromText(text), text, ColumnSpan: defCs, RowSpan: defRs);
     }
 
     public string GetEditText(int row, int column) => GetContent(row, column).Input;

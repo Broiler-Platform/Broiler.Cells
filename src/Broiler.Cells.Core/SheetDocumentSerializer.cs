@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
+using System.Xml;
 using Broiler.Documents;
 using Broiler.Documents.Html;
 using Broiler.Documents.Model;
@@ -66,6 +69,11 @@ public static class SheetDocumentSerializer
         var result = Codec(name).Read(package, options);
         if (result.Status is not (DocumentResultStatus.Success or DocumentResultStatus.Partial))
             throw new InvalidDataException("Workbook could not be read: " + string.Join("; ", result.Diagnostics.Select(d => d.Message)));
+        if (ext.Equals(".ods", StringComparison.OrdinalIgnoreCase))
+        {
+            package.Position = 0;
+            EnsureOdsWithinSheetLimits(package);
+        }
         var workbook = result switch
         {
             XlsxReadResult xlsx => xlsx.Workbook,
@@ -240,7 +248,7 @@ public static class SheetDocumentSerializer
                     else
                     {
                         var content = grid.GetContent(row, col);
-                        cells.Add(new SpreadsheetCell(address, content.Value.IsEmpty ? CellValue.FromText(text) : content.Value,
+                        cells.Add(new SpreadsheetCell(address, content.Value.IsEmpty && text.Length > 0 ? CellValue.FromText(text) : content.Value,
                             formula: content.Formula,
                             numberFormat: content.NumberFormat,
                             cachedText: text,
@@ -375,4 +383,125 @@ public static class SheetDocumentSerializer
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
+
+    private static void EnsureOdsWithinSheetLimits(Stream package)
+    {
+        try
+        {
+            using var archive = new ZipArchive(package, ZipArchiveMode.Read, leaveOpen: true);
+            var entry = archive.GetEntry("content.xml");
+            if (entry is null) return;
+            using var xmlStream = entry.Open();
+            ScanOdsContentXmlForSheetLimits(xmlStream);
+        }
+        catch (InvalidDataException ex) when (!ex.Message.Contains("limit", StringComparison.Ordinal))
+        {
+            // Not a ZIP archive (e.g. flat XML ODS); try scanning directly.
+            package.Position = 0;
+            try
+            {
+                ScanOdsContentXmlForSheetLimits(package);
+            }
+            catch (XmlException)
+            {
+            }
+        }
+    }
+
+    private static void ScanOdsContentXmlForSheetLimits(Stream xmlStream)
+    {
+        const string TableNs = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
+        const string OfficeNs = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
+        const string CalcextNs = "urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0";
+
+        using var reader = XmlReader.Create(xmlStream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit });
+        long rowIndex = 0;
+        long colIndex = 0;
+        long currentRowRepeated = 1;
+        bool inTable = false;
+        bool inRow = false;
+
+        while (reader.Read())
+        {
+            if (reader.NodeType == XmlNodeType.Element)
+            {
+                if (reader.NamespaceURI == TableNs && reader.LocalName == "table")
+                {
+                    inTable = true;
+                    rowIndex = 0;
+                    continue;
+                }
+
+                if (!inTable) continue;
+
+                if (reader.NamespaceURI == TableNs && reader.LocalName == "table-row")
+                {
+                    inRow = true;
+                    colIndex = 0;
+                    currentRowRepeated = ParsePositiveLong(reader.GetAttribute("number-rows-repeated", TableNs), 1);
+                    if (reader.IsEmptyElement)
+                    {
+                        rowIndex += currentRowRepeated;
+                        inRow = false;
+                    }
+                    continue;
+                }
+
+                if (!inRow) continue;
+
+                if (reader.NamespaceURI == TableNs && (reader.LocalName == "table-cell" || reader.LocalName == "covered-table-cell"))
+                {
+                    bool isCovered = reader.LocalName == "covered-table-cell";
+                    long colRepeated = ParsePositiveLong(reader.GetAttribute("number-columns-repeated", TableNs), 1);
+                    long colSpan = ParsePositiveLong(reader.GetAttribute("number-columns-spanned", TableNs), 1);
+                    long rowSpan = ParsePositiveLong(reader.GetAttribute("number-rows-spanned", TableNs), 1);
+
+                    bool hasAttributes = !isCovered && (
+                        reader.GetAttribute("value-type", OfficeNs) is not null ||
+                        reader.GetAttribute("value-type", CalcextNs) is not null ||
+                        reader.GetAttribute("formula", TableNs) is not null ||
+                        reader.GetAttribute("string-value", OfficeNs) is not null ||
+                        reader.GetAttribute("value", OfficeNs) is not null ||
+                        reader.GetAttribute("boolean-value", OfficeNs) is not null ||
+                        reader.GetAttribute("date-value", OfficeNs) is not null);
+
+                    bool hasContent = hasAttributes;
+                    if (!reader.IsEmptyElement)
+                    {
+                        int cellDepth = reader.Depth;
+                        while (reader.Read() && !(reader.NodeType == XmlNodeType.EndElement && reader.Depth == cellDepth))
+                        {
+                            if (reader.NodeType == XmlNodeType.Element)
+                                hasContent = true;
+                        }
+                    }
+
+                    if (hasContent && (colIndex + colRepeated + colSpan - 1 > SheetModel.MaximumColumns
+                        || rowIndex + currentRowRepeated + rowSpan - 1 > SheetModel.MaximumRows))
+                    {
+                        throw new InvalidDataException($"Workbook exceeds the {SheetModel.MaximumRows} row / {SheetModel.MaximumColumns} column limit. No worksheet was truncated.");
+                    }
+
+                    colIndex += colRepeated;
+                }
+            }
+            else if (reader.NodeType == XmlNodeType.EndElement && reader.NamespaceURI == TableNs)
+            {
+                if (reader.LocalName == "table-row" && inRow)
+                {
+                    rowIndex += currentRowRepeated;
+                    inRow = false;
+                }
+                else if (reader.LocalName == "table")
+                {
+                    inTable = false;
+                }
+            }
+        }
+    }
+
+    private static long ParsePositiveLong(string? value, long fallback) =>
+        long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsed) && parsed > 0
+            ? parsed
+            : fallback;
 }

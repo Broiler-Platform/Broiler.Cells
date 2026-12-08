@@ -138,7 +138,7 @@ jobs:
 
       - name: Install the NativeAOT prerequisites
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev xvfb
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev xvfb libegl1 libgl1 libgles2 libgl1-mesa-dri
 
       - name: Publish
         run: dotnet publish ${{ matrix.project }} -c ${{ matrix.configuration }} -p:PublishAot=true -o artifacts/publish/${{ matrix.rid }}
