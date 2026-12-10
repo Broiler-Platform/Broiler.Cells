@@ -76,7 +76,7 @@ internal static partial class BrowserCellsApp
             using var input = new MemoryStream(bytes, writable: false);
             var options = new CsvReadOptions(limits: new DocumentLimits(maxDocumentBytes: MaximumBytes, maxRunLength: MaximumCellCharacters, maxParagraphCount: 10001));
             SheetModel sheet = fileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)
-                ? SheetCsvSerializer.Load(input, options, rejectDataLoss: true)
+                ? SheetCsvSerializer.LoadForEditing(input, options)
                 : SheetDocumentSerializer.Load(input, fileName, new DocumentReadOptions(limits: options.Limits));
             ValidateSheet(sheet);
             // Install only after parsing and all limits succeed.

@@ -64,7 +64,14 @@ public static class SheetCsvSerializer
         CsvReadOptions? options = null,
         int maxRows = SheetModel.MaximumRows,
         int maxColumns = SheetModel.MaximumColumns,
-        bool rejectDataLoss = false)
+        bool rejectDataLoss = false) =>
+        Load(source, options, maxRows, maxColumns, rejectDataLoss, fillGrid: false);
+
+    public static SheetModel LoadForEditing(Stream source, CsvReadOptions? options = null) =>
+        Load(source, options, SheetModel.MaximumRows, SheetModel.MaximumColumns, rejectDataLoss: true, fillGrid: true);
+
+    private static SheetModel Load(Stream source, CsvReadOptions? options, int maxRows, int maxColumns,
+        bool rejectDataLoss, bool fillGrid)
     {
         ArgumentNullException.ThrowIfNull(source);
 
@@ -91,7 +98,7 @@ public static class SheetCsvSerializer
             int rowCount = Math.Clamp(table.Rows.Count, 1, maxRows);
             int colCount = Math.Clamp(maxFoundColumns, 1, maxColumns);
 
-            var sheet = new SheetModel(rowCount, colCount, maxRows: maxRows, maxColumns: maxColumns);
+            var sheet = new SheetModel(fillGrid ? Math.Max(SheetModel.DefaultRows, rowCount) : rowCount, fillGrid ? Math.Max(SheetModel.DefaultColumns, colCount) : colCount, maxRows: maxRows, maxColumns: maxColumns);
 
             for (int r = 0; r < rowCount; r++)
             {
@@ -120,7 +127,7 @@ public static class SheetCsvSerializer
         {
             if (rejectDataLoss && document.ParagraphCount > maxRows) throw new InvalidDataException("CSV exceeds the sheet row limit.");
             int rowCount = Math.Clamp(document.ParagraphCount, 1, maxRows);
-            var sheet = new SheetModel(rowCount, 1, maxRows: maxRows, maxColumns: maxColumns);
+            var sheet = new SheetModel(fillGrid ? Math.Max(SheetModel.DefaultRows, rowCount) : rowCount, fillGrid ? SheetModel.DefaultColumns : 1, maxRows: maxRows, maxColumns: maxColumns);
             for (int r = 0; r < rowCount; r++)
             {
                 sheet[r, 0] = document.Paragraphs[r].Text;
@@ -128,7 +135,7 @@ public static class SheetCsvSerializer
             return sheet;
         }
 
-        return new SheetModel(1, 1, maxRows: maxRows, maxColumns: maxColumns);
+        return new SheetModel(fillGrid ? SheetModel.DefaultRows : 1, fillGrid ? SheetModel.DefaultColumns : 1, maxRows: maxRows, maxColumns: maxColumns);
     }
 
     /// <summary>Deserializes a CSV file on disk into a new <see cref="SheetModel"/>.</summary>

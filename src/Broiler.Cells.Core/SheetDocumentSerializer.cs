@@ -41,11 +41,11 @@ public static class SheetDocumentSerializer
     {
         string ext = Path.GetExtension(name);
         if (ext.Equals(".csv", StringComparison.OrdinalIgnoreCase))
-            return SheetCsvSerializer.Load(input, rejectDataLoss: true);
+            return SheetCsvSerializer.LoadForEditing(input);
         if (ext.Equals(".tsv", StringComparison.OrdinalIgnoreCase))
-            return SheetCsvSerializer.Load(input, new Broiler.Documents.Csv.CsvReadOptions(delimiter: '\t'), rejectDataLoss: true);
+            return SheetCsvSerializer.LoadForEditing(input, new Broiler.Documents.Csv.CsvReadOptions(delimiter: '\t'));
         if (ext.Equals(".md", StringComparison.OrdinalIgnoreCase) || ext.Equals(".markdown", StringComparison.OrdinalIgnoreCase))
-            return SheetMarkdownSerializer.Load(input);
+            return SheetMarkdownSerializer.LoadForEditing(input);
 
         using var package = new MemoryStream();
         long maximumBytes = (options ?? DocumentReadOptions.Default).Limits.MaxDocumentBytes;
@@ -65,7 +65,7 @@ public static class SheetDocumentSerializer
             if (readResult.Status is not (DocumentResultStatus.Success or DocumentResultStatus.Partial) || readResult.Document is null)
                 throw new InvalidDataException("HTML document could not be read: " + string.Join("; ", readResult.Diagnostics.Select(d => d.Message)));
             var htmlWorkbook = SpreadsheetWorkbook.FromRichTextDocument(readResult.Document);
-            return LoadWorkbookModel(htmlWorkbook, name, readResult.Diagnostics);
+            return LoadWorkbookModel(htmlWorkbook, readResult.Diagnostics);
         }
 
         var result = Codec(name).Read(package, options);
@@ -83,15 +83,10 @@ public static class SheetDocumentSerializer
             OdsReadResult ods => ods.Workbook,
             _ => throw new InvalidDataException("No workbook model was returned."),
         };
-        // Every worksheet must fit: later export must never allocate a huge dense grid or truncate data.
-        foreach (var worksheet in workbook.Sheets)
-            if (worksheet.RowCount > SheetModel.MaximumRows || worksheet.ColumnCount > SheetModel.MaximumColumns
-                || worksheet.Rows.SelectMany(r => r.Cells).Any(c => c.Address.Row + c.RowSpan > SheetModel.MaximumRows))
-                throw new InvalidDataException($"Workbook exceeds the {SheetModel.MaximumRows} row / {SheetModel.MaximumColumns} column limit. No worksheet was truncated.");
-        return LoadWorkbookModel(workbook, name, result.Diagnostics);
+        return LoadWorkbookModel(workbook, result.Diagnostics);
     }
 
-    private static SheetModel LoadWorkbookModel(SpreadsheetWorkbook workbook, string name, IReadOnlyList<DocumentDiagnostic> diagnostics)
+    private static SheetModel LoadWorkbookModel(SpreadsheetWorkbook workbook, IReadOnlyList<DocumentDiagnostic> diagnostics)
     {
         WorkbookModel? editing = null;
         foreach (var worksheet in workbook.Sheets)
@@ -102,7 +97,11 @@ public static class SheetDocumentSerializer
                 minCols = Math.Max(minCols, worksheet.Columns.Max(c => c.ColumnIndex) + 1);
             if (worksheet.Rows.Count > 0)
                 minRows = Math.Max(minRows, worksheet.Rows.Max(r => r.RowIndex) + 1);
-            var grid = new SheetModel(Math.Max(1, minRows), Math.Max(1, minCols));
+            if (minRows > SheetModel.MaximumRows || minCols > SheetModel.MaximumColumns
+                || worksheet.Rows.SelectMany(r => r.Cells).Any(c => c.Address.Row + c.RowSpan > SheetModel.MaximumRows))
+                throw new InvalidDataException($"Workbook exceeds the {SheetModel.MaximumRows} row / {SheetModel.MaximumColumns} column limit. No worksheet was truncated.");
+
+            var grid = new SheetModel(Math.Max(SheetModel.DefaultRows, minRows), Math.Max(SheetModel.DefaultColumns, minCols));
             grid.SummaryRowsBelow = worksheet.SummaryRowsBelow;
             grid.SummaryColumnsRight = worksheet.SummaryColumnsRight;
 

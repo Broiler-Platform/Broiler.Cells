@@ -78,6 +78,8 @@ public sealed class WorkbookSerializationTests
         var restored = SheetDocumentSerializer.Load(output, "book.XLS");
 
         Assert.True(SheetDocumentSerializer.IsWorkbook("book.XLS"));
+        Assert.Equal(100, restored.RowCount);
+        Assert.Equal(100, restored.ColumnCount);
         Assert.Equal("one", restored[0, 0]);
         Assert.Equal(2, restored.Workbook!.Sheets.Count);
         Assert.Equal("Second", restored.Workbook.Sheets[1].Name);
@@ -121,6 +123,12 @@ public sealed class WorkbookSerializationTests
         Codec(extension).Write(Dense(original).ToRichTextDocument(), input);
         input.Position = 0;
         var sheet = SheetDocumentSerializer.Load(input, "budget" + extension);
+        Assert.All(sheet.Workbook!.Sheets, worksheet =>
+        {
+            Assert.Equal(100, worksheet.Sheet.RowCount);
+            Assert.Equal(100, worksheet.Sheet.ColumnCount);
+        });
+        sheet[99, 99] = "last cell";
         Assert.Equal("42", sheet[0, 0]);
         Assert.Equal("84", sheet[2, 1]);
         Assert.Contains("first of 2", sheet.ImportNotice);
@@ -134,6 +142,7 @@ public sealed class WorkbookSerializationTests
         Assert.Equal(42, restored.Sheets[0][0, 0]!.Value.Number);
         Assert.Equal("=A1*2", restored.Sheets[0][2, 1]!.Formula);
         Assert.Equal("edited <&> ü", restored.Sheets[0][2, 2]!.CachedText);
+        Assert.Equal("last cell", restored.Sheets[0][99, 99]!.CachedText);
         Assert.True(restored.Sheets[1][0, 0]!.Value.Boolean);
     }
 

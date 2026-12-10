@@ -328,8 +328,10 @@ public sealed class MenuAndSerializationTests
             freshView.Load(tempFile);
 
             Assert.Equal(tempFile, freshView.CurrentFilePath);
-            Assert.Equal(3, freshView.CellControl.Sheet.RowCount);
-            Assert.Equal(3, freshView.CellControl.Sheet.ColumnCount);
+            Assert.Equal(100, freshView.CellControl.Sheet.RowCount);
+            Assert.Equal(100, freshView.CellControl.Sheet.ColumnCount);
+            freshView.CellControl.SelectCell(new CellPosition(99, 99));
+            Assert.Equal(new CellPosition(99, 99), freshView.CellControl.SelectedCell);
             Assert.Equal("Product", freshView.CellControl.Sheet[0, 0]);
             Assert.Equal("Price", freshView.CellControl.Sheet[0, 1]);
             Assert.Equal("Broiler", freshView.CellControl.Sheet[1, 0]);

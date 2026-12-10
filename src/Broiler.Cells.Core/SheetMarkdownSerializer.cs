@@ -88,7 +88,13 @@ public static class SheetMarkdownSerializer
         return Encoding.UTF8.GetString(stream.ToArray());
     }
 
-    public static SheetModel Load(Stream source, int maxRows = SheetModel.MaximumRows, int maxColumns = SheetModel.MaximumColumns)
+    public static SheetModel Load(Stream source, int maxRows = SheetModel.MaximumRows, int maxColumns = SheetModel.MaximumColumns) =>
+        Load(source, maxRows, maxColumns, fillGrid: false);
+
+    internal static SheetModel LoadForEditing(Stream source) =>
+        Load(source, SheetModel.MaximumRows, SheetModel.MaximumColumns, fillGrid: true);
+
+    private static SheetModel Load(Stream source, int maxRows, int maxColumns, bool fillGrid)
     {
         ArgumentNullException.ThrowIfNull(source);
 
@@ -121,7 +127,7 @@ public static class SheetMarkdownSerializer
         }
 
         if (tableRows.Count == 0)
-            return new SheetModel(1, 1, maxRows: maxRows, maxColumns: maxColumns);
+            return new SheetModel(fillGrid ? SheetModel.DefaultRows : 1, fillGrid ? SheetModel.DefaultColumns : 1, maxRows: maxRows, maxColumns: maxColumns);
 
         int rowCount = Math.Clamp(tableRows.Count, 1, maxRows);
         int colCount = 1;
@@ -129,7 +135,7 @@ public static class SheetMarkdownSerializer
             colCount = Math.Max(colCount, tableRows[i].Count);
         colCount = Math.Clamp(colCount, 1, maxColumns);
 
-        var sheet = new SheetModel(rowCount, colCount, maxRows: maxRows, maxColumns: maxColumns);
+        var sheet = new SheetModel(fillGrid ? Math.Max(SheetModel.DefaultRows, rowCount) : rowCount, fillGrid ? Math.Max(SheetModel.DefaultColumns, colCount) : colCount, maxRows: maxRows, maxColumns: maxColumns);
         for (int r = 0; r < rowCount; r++)
         {
             var rowList = tableRows[r];
