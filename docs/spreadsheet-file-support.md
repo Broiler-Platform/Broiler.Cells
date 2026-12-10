@@ -1,15 +1,17 @@
-# ODS and XLSX support in Broiler Cells
+# Spreadsheet file support in Broiler Cells
 
-Cells uses the published `Broiler.Documents.Ods` and `Broiler.Documents.Xlsx`
-preview.29 codecs. This is basic spreadsheet editing, not full Excel or LibreOffice
-compatibility. Keep original workbooks as backups.
+Cells uses the `Broiler.Documents.Ods`, `Broiler.Documents.Xls`, and
+`Broiler.Documents.Xlsx` NuGet codecs for workbook files. Keep original
+workbooks as backups when converting between formats.
 
 ## Available now
 
-- Desktop Open and Save As offer CSV, XLSX and ODS. The extension selects the codec;
-  `.xls`, `.xlsm`, `.xltx`, encrypted workbooks and other formats are not offered.
-- The WebAssembly file picker accepts all three formats. The export dialog accepts
-  a `.csv`, `.xlsx` or `.ods` filename and downloads with the corresponding MIME type.
+- Desktop Open and Save As offer CSV, XLS, XLSX, and ODS. The extension selects
+  the codec. The WebAssembly picker accepts the same formats and the export dialog
+  downloads them with the corresponding MIME type.
+- XLS supports unencrypted Excel 97–2003 (BIFF8) workbooks within the codec’s
+  supported subset. If the codec reports a partial XLS export, Cells stops the
+  save and suggests XLSX or ODS.
 - Worksheet tabs select a separate editing grid for each worksheet. Pending edits
   are committed before switching; each sheet retains its selected cell. Previous/next
   controls page through tabs when the window is narrow or the workbook has many sheets.
@@ -17,7 +19,7 @@ compatibility. Keep original workbooks as backups.
   followed by **Confirm remove** to delete it. Switching sheets cancels removal.
   The last worksheet cannot be removed. Names must be unique ignoring case, contain
   1–31 characters and avoid Excel's forbidden characters. Removal has no undo.
-- XLSX/ODS export writes every worksheet's edits, names and structural changes, within
+- XLS, XLSX, and ODS export writes every worksheet's edits, names and structural changes, within
   Documents' supported subset. CSV exports only the currently selected worksheet.
   Newly opened workbooks select their first sheet; active-sheet persistence and
   drag reordering are not implemented.

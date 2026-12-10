@@ -1,18 +1,21 @@
 # Cells in the browser
 
-The browser head uses the same sheet, controls and CSV stream serializer as the
+The browser head uses the same sheet model, controls, and file serializers as the
 desktop application. File menu/toolbar/keyboard commands are routed through an
 optional `CellsView` host callback. A browser build never uses the desktop file
 dialog or treats a WASM virtual path as a saved user file.
 
-Open selects a `.csv` file and validates it completely before installing a new
-sheet. Limits: 100 rows × 100 columns, 2 MiB per file, 16,384 characters per cell
+Open accepts CSV, XLS, XLSX, and ODS files and validates the loaded sheet before
+installing it. XLS import supports the codec’s unencrypted Excel 97–2003
+(BIFF8) subset. Limits: 100 rows × 100 columns, 2 MiB per file, 16,384 characters per cell
 and 250,000 aggregate characters at import/export. Oversized, rejected or partial
 CSV input is refused instead of silently clipped. A failed/canceled open retains
 the current sheet.
 
 Save and Save As are labeled Export download / Export as in the browser menu.
-They serialize real CSV bytes into a Blob download. `ExportInitiated` does not
+They serialize the chosen format into a Blob download. Enter an `.xls` filename
+to export to Excel 97–2003. If the codec reports a partial XLS export, Cells
+reports the limitation and offers no download. Choose XLSX or ODS in that case. `ExportInitiated` does not
 prove persistence and does not clear modified state. New/Open/Close/Exit ask
 whether to export and keep open, explicitly discard, or cancel. Navigation uses
 the browser's best-effort unsaved-content warning. The Recovery panel now offers
@@ -29,11 +32,10 @@ further drafts are refused with export/delete options, rather than auto-evicting
 old content. See the enclosing `docs/broiler-office-web-w5.md` and run
 `tests/office-web/verify-w5.ps1` for the recovery acceptance suite.
 
-Values are strings: a formula-looking value is not calculated. CSV preserves its
-literal text; other spreadsheet programs may interpret it as a formula. CSV does
-not store formatting, column widths or additional sheets. XLSX, ODS, charts,
-printing and PDF are not advertised. Clipboard operations cover one selected
-cell. Use Ctrl/Cmd+C, X and V; menu/toolbar actions explain these shortcuts when
+Workbook formats support typed values and formulas within the codec and Cells
+calculation limits. CSV stores active-sheet text. Other spreadsheet programs
+may interpret formula-looking CSV text as formulas. Use a workbook format to
+retain additional sheets and supported styling. Use Ctrl/Cmd+C, X and V; menu/toolbar actions explain these shortcuts when
 there is no active native clipboard event. Undo works inside the active text
 editor; sheet-wide undo/redo is unavailable.
 

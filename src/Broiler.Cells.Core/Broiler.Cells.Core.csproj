@@ -5,6 +5,7 @@
     <PackageReference Include="Broiler.Documents.Model" />
     <PackageReference Include="Broiler.Documents.Ods" />
     <PackageReference Include="Broiler.Documents.Pdf" />
+    <PackageReference Include="Broiler.Documents.Xls" />
     <PackageReference Include="Broiler.Documents.Xlsx" />
   </ItemGroup>
 </Project>

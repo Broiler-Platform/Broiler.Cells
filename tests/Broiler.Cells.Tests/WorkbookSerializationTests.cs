@@ -3,6 +3,7 @@ using Broiler.Documents;
 using Broiler.Documents.Model;
 using Broiler.Documents.Model.Spreadsheets;
 using Broiler.Documents.Ods;
+using Broiler.Documents.Xls;
 using Broiler.Documents.Xlsx;
 using Broiler.Graphics.Color;
 using Xunit;
@@ -53,8 +54,49 @@ public sealed class WorkbookSerializationTests
         Assert.NotEqual(color, reset.Font.Foreground);
     }
 
-    private static DocumentCodec Codec(string extension) => extension == ".xlsx" ? new XlsxDocumentCodec() : new OdsDocumentCodec();
+    private static DocumentCodec Codec(string extension) => extension switch
+    {
+        ".xls" => new XlsDocumentCodec(),
+        ".xlsx" => new XlsxDocumentCodec(),
+        ".ods" => new OdsDocumentCodec(),
+        _ => throw new ArgumentOutOfRangeException(nameof(extension)),
+    };
     private static SpreadsheetWorkbook Workbook(DocumentReadResult result) => result is XlsxReadResult x ? x.Workbook : ((OdsReadResult)result).Workbook;
+
+    [Fact]
+    public void XlsRoundTripRetainsMultipleWorksheets()
+    {
+        var workbook = new WorkbookModel(new SheetModel(2, 2), "First");
+        workbook.SelectedSheet.Sheet[0, 0] = "one";
+        var second = new SheetModel(2, 2);
+        second[1, 1] = "two";
+        workbook.Add("Second", second);
+
+        using var output = new MemoryStream();
+        SheetDocumentSerializer.Save(second, output, "book.XLS");
+        output.Position = 0;
+        var restored = SheetDocumentSerializer.Load(output, "book.XLS");
+
+        Assert.True(SheetDocumentSerializer.IsWorkbook("book.XLS"));
+        Assert.Equal("one", restored[0, 0]);
+        Assert.Equal(2, restored.Workbook!.Sheets.Count);
+        Assert.Equal("Second", restored.Workbook.Sheets[1].Name);
+        Assert.Equal("two", restored.Workbook.Sheets[1].Sheet[1, 1]);
+    }
+
+    [Fact]
+    public void XlsExportDoesNotPublishPartialOutput()
+    {
+        var sheet = new SheetModel(2, 2);
+        sheet[0, 0] = "frozen";
+        sheet.FreezePanes(1, 0);
+        using var output = new MemoryStream();
+
+        var error = Assert.Throws<InvalidDataException>(() => SheetDocumentSerializer.Save(sheet, output, "book.xls"));
+
+        Assert.Contains("xls.write.sheet-view", error.Message);
+        Assert.Equal(0L, output.Length);
+    }
 
     // ODS currently serializes cell order; explicit blanks produce a valid sparse-position fixture.
     private static SpreadsheetWorkbook Dense(SpreadsheetWorkbook source) => new(source.Sheets.Select(sheet =>
@@ -98,6 +140,7 @@ public sealed class WorkbookSerializationTests
     [Theory]
     [InlineData(".xlsx")]
     [InlineData(".ods")]
+    [InlineData(".xls")]
     public void NewSheetExportsLiteralFormulaLikeTextAndMultilineUnicode(string extension)
     {
         var sheet = new SheetModel(2, 2);
@@ -114,6 +157,7 @@ public sealed class WorkbookSerializationTests
     [Theory]
     [InlineData(".xlsx")]
     [InlineData(".ods")]
+    [InlineData(".xls")]
     public void OversizedWorkbookIsRefusedWithoutTruncation(string extension)
     {
         var workbook = new SpreadsheetWorkbook([new SpreadsheetWorksheet("TooWide", [new SpreadsheetRow(0,

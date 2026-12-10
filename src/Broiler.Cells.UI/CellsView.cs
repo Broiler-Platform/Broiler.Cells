@@ -922,6 +922,7 @@ public class CellsView : UiElement
         dialog.SetFileTypeFilters([
             new UiFileDialogFilter("CSV Files (*.csv)", "*.csv", ".csv"),
             new UiFileDialogFilter("Excel Workbooks (*.xlsx)", "*.xlsx", ".xlsx"),
+            new UiFileDialogFilter("Excel 97–2003 Workbooks (*.xls)", "*.xls", ".xls"),
             new UiFileDialogFilter("OpenDocument Spreadsheets (*.ods)", "*.ods", ".ods"),
             new UiFileDialogFilter("All Files (*.*)", "*.*", ""),
         ]);
@@ -957,6 +958,7 @@ public class CellsView : UiElement
         dialog.SetFileTypeFilters([
             new UiFileDialogFilter("CSV Files (*.csv)", "*.csv", ".csv"),
             new UiFileDialogFilter("Excel Workbooks (*.xlsx)", "*.xlsx", ".xlsx"),
+            new UiFileDialogFilter("Excel 97–2003 Workbooks (*.xls)", "*.xls", ".xls"),
             new UiFileDialogFilter("OpenDocument Spreadsheets (*.ods)", "*.ods", ".ods"),
             new UiFileDialogFilter("All Files (*.*)", "*.*", ""),
         ]);
@@ -988,6 +990,7 @@ public class CellsView : UiElement
         var formatNote = Path.GetExtension(path).ToLowerInvariant() switch
         {
             ".csv" or ".tsv" => " (cell text only; formatting omitted)",
+            ".xls" => " (Excel 97–2003 workbook)",
             ".xlsx" or ".ods" => " (basic workbook; basic formula support)",
             _ => string.Empty
         };

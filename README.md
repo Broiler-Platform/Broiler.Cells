@@ -1,115 +1,66 @@
 # Broiler Cells
 
-Broiler Cells is a minimal spreadsheet application in the Broiler family: a grid
-for displaying text, editing it, identifying cells by address, and saving/loading CSV, XLSX and ODS spreadsheets.
+Broiler Cells is a cross-platform spreadsheet app and reusable .NET grid in the Broiler family. It runs on Windows, Linux, Android, and WebAssembly. A workbook can contain multiple worksheets, each with up to 100 rows and 100 columns (`A1`–`CV100`).
 
-**Status: Version 3 implemented with Menu, CSV persistence and basic XLSX/ODS support, runnable on Windows.**
-The application displays, edits, and annotates spreadsheets using coordinate labels (A–CV, 1–100),
-active-cell address tracking, a standard menu bar (File and Help), and CSV table serialization powered
-by `Broiler.Documents.Csv`. The model, serialization, and cell control are separate, platform-neutral libraries.
+**Status:** Preview. The checkout defaults to `0.1.0-preview.1`, and human review is pending. See the [feature card](FEATURE_CARD.md) for the full inventory and platform boundaries.
 
-| Version | Scope | Maximum sheet size | Status |
-| --- | --- | --- | --- |
-| 1 | Very simple cell display | 10 rows × 10 columns (100 cells) | Verified; checks pass ([details](docs/version-1.md)) |
-| 2 | Very simple cell editing | 100 rows × 100 columns (10,000 cells) | Verified; checks pass ([details](docs/version-2.md)) |
-| 3 | Row and column labels; addresses such as A1 and B2 | 100 rows × 100 columns (10,000 cells) | Implemented; checks pass ([details](docs/version-3.md)) |
-| Enhancement | Menu bar (File, Help) & CSV serialization | 100 rows × 100 columns (10,000 cells) | Implemented; checks pass |
+## Spreadsheet features
 
-The original scaffold roadmap ends at Version 3. Later plans cover spreadsheet
-features such as cell appearance.
+- **Worksheets and editing.** Add, rename, remove, and switch between sheets using the tab bar. Select individual cells, rectangular ranges, or entire rows and columns. Cut, copy, paste, and clear selections. Range copy uses tab-delimited text, and pasting HTML table markup from clipboard text imports the first table’s cell text.
+- **Cell values and formulas.** Use Auto, Text, Number, Boolean, Date, Error, or Formula entry modes. Apply number formats such as currency, percentage, date and time, and scientific notation. Formulas support same-sheet A1 references, ranges, and functions such as `SUM`, `AVERAGE`, and `IF`. See [formula integration](docs/formula-integration.md).
+- **Formatting.** Apply bold, italic, underline, alignment, and text wrapping. Open **Format → Cell Appearance** to change text and fill colors or apply inner, outer, or all borders with a choice of color, width, and line style. Use conditional formatting for value comparisons, text matches, duplicates, and color scales.
+- **Data tools.** Sort by one or more columns, filter with AutoFilter, and validate entries with picklists and alerts. Use Fill Down, Fill Right, Find & Replace, cell notes, and hyperlinks.
+- **Layout and output.** Merge cells, resize rows and columns, and use AutoFit on columns. Toggle gridlines, freeze or split panes, and group or collapse rows and columns. The print setup offers paper size, orientation, and margin options, and the File menu includes PDF export.
+- **Browser recovery.** In WebAssembly, open **Office → Recovery** to configure local checkpoints, restore or delete IndexedDB drafts, and import or export recovery bundles. Drafts store visible-sheet text only. **Office → Spreadsheet information** shows details about the open file and browser limits. See the [browser edition guide](docs/browser-cells.md) and [Office menu guide](docs/browser-office-menu.md).
 
-- [Roadmap and acceptance criteria](docs/roadmap.md)
-- [Cell appearance implementation plan](docs/spreadsheet-file-support.md#cell-appearance-implementation-plan)
-- [Browser edition: file flows, safety, limits and verification](docs/browser-cells.md)
-- [Application design and reusable cell control](docs/design.md)
-- [Version 1 structure and verification](docs/version-1.md)
-- [Version 2 structure and verification](docs/version-2.md)
-- [Version 3 structure and verification](docs/version-3.md)
+## Spreadsheet files
 
-## Features
+| Format | What it carries |
+| --- | --- |
+| XLSX and ODS | Multiple worksheets and supported cell formatting, including text and fill colors and borders. XLSX maps border widths to its presets. |
+| XLS | Unencrypted Excel 97–2003 (BIFF8) workbooks with multiple worksheets. Saves require formulas and formatting that the XLS codec can preserve. |
+| CSV | Text from the active sheet, including quoted fields and multiline values. |
+| TSV, Markdown, HTML | Additional table read/write formats provided by `SheetDocumentSerializer`. |
+| PDF | Export of the current worksheet. |
 
-- **Menu Bar**:
-  - **File**:
-    - **New** (`Ctrl+N`): Creates a new spreadsheet.
-    - **Open** (`Ctrl+O`): Prompts with standard file dialog to open a CSV, XLSX or ODS file.
-    - **Save** (`Ctrl+S`): Saves to the current file or prompts Save As; imported workbooks require a new filename.
-    - **Save as** (`Ctrl+Shift+S`): Prompts with standard file dialog to save a CSV, XLSX or ODS file.
-    - **Close** (`Ctrl+W`): Closes current document and resets to empty session.
-    - **Exit** (`Alt+F4`): Closes the application.
-  - **Help**:
-    - **About**: Displays standard Broiler About dialog with product and component version metadata.
+The app’s named open/save options are CSV, XLS, XLSX, and ODS. Use XLSX or ODS if XLS export reports unsupported workbook features. Desktop Save asks for a new filename on the first save of an imported workbook. Workbook imports reject content beyond the 100×100 grid, including ODS content that extends past the limit through repeated rows or columns or cell spans. The workbook codecs preserve the supported spreadsheet model subset. See [spreadsheet file support](docs/spreadsheet-file-support.md) for format-specific limits.
 
-- **Toolbar (like in Broiler Writer)**:
-  - Standard toolbar with vector-drawn resolution-independent icons.
-  - File actions: **New**, **Open**, **Save**, **Save as**.
-  - Editing actions: **Cut** (`Ctrl+X`), **Copy** (`Ctrl+C`), **Paste** (`Ctrl+V`), **Clear** (`Del`).
-  - Layout actions: **AutoFit** to automatically fit the selected column width to content.
-  - Tooltips, button styling, and group breaks matching Broiler Writer.
+## Editing the grid
 
-- **Cell-Edit-Line**:
-  - Dedicated formula and cell-editing bar positioned between the toolbar and cell grid.
-  - Address / coordinate indicator showing the active cell (e.g., `A1`, `B2`).
-  - `fx` formula marker.
-  - Text editor field (`StandardEdit`) synchronizing in real time with the active cell.
-  - Enter commits the edit to the cell; Escape cancels and reverts to original content.
-
-- **Cross-Platform Implementations & Build Configurations**:
-  - **Windows** (`Broiler.Windows.Cells.slnx`, `Broiler.Cells.Windows`): Direct2D and Win32 clipboard integration.
-  - **Linux** (`Broiler.Linux.Cells.slnx`, `Broiler.Cells.Linux`): X11/OpenGL hardware-accelerated rendering and evdev input.
-  - **WebAssembly** (`Broiler.WebAssembly.Cells.slnx`, `Broiler.Cells.WebAssembly`): Browser canvas rendering, JS interop, and HTML5 shell.
-  - **Android** (`Broiler.Android.Cells.slnx`, `Broiler.Cells.Android`): Android native surface and touch input (`net10.0-android36.0`).
-  - **Shared UI & Controls** (`Broiler.Cells.UI`, `Broiler.Cells.Controls`, `Broiler.Cells.Core`): Platform-neutral components.
-- **Spreadsheet Serialization**:
-  - `SheetCsvSerializer` in `Broiler.Cells.Core` converts between `SheetModel` and RFC 4180 CSV streams and files using `Broiler.Documents.Csv`.
-  - Handles multiline cell text, quotes, commas, and cell coordinates.
-
-- **Column and Row Resizing**:
-  - Drag column dividers in the column header (`A`, `B`, `C`...) to resize column widths (clamped between 20px and 1000px).
-  - Drag row dividers in the row header (`1`, `2`, `3`...) to resize row heights (clamped between 16px and 500px).
-  - Hovering dividers provides visual highlighting and native cursor feedback (`ResizeHorizontal` and `ResizeVertical`).
-  - Double-click a column divider to auto-fit its width to cell content.
-  - Double-click a row divider to reset its height to default (28px).
-  - Programmatic control via `SetColumnWidth`, `SetRowHeight`, `AutoFitColumn`, `ResetColumnWidth`, and `ResetRowHeight` with `ColumnResized` and `RowResized` events.
-
-- **Row and Column Selection**:
-  - Click a row number or column letter to select the whole row or column.
-  - Shift-click to select a range from the last anchor; Ctrl-click to add or remove individual rows or columns. Ctrl+Shift-click adds a range.
-  - Drag across headers to select a range. Ctrl-drag preserves the existing selection.
-  - Drag across data cells to select a rectangle. Shift-click or Shift-drag extends from the original cell anchor; dragging without Shift starts a new selection.
-  - Selected headers and cells are highlighted. Delete clears all selected cells; typing or F2 edits the active cell.
-  - Clicking a cell without Shift or using an arrow key returns to single-cell selection. Switching between row and column headers starts a selection on the new axis.
-  - `SelectRow`, `SelectColumn`, `SelectedRows`, `SelectedColumns`, `IsCellSelected`, and `SelectionChanged` expose selection through the reusable control. Indices are zero-based; selection is disabled in read-only mode.
-
-The shared control provides display, selection, in-place editing, coordinate labels,
-and resizable columns/rows so Broiler Writer can embed a small table or sheet with or without headers.
-Writer integration is a design consideration, not another release or an
-implementation commitment in this roadmap.
+- Click a cell to select it and use the arrow keys to move. Double-click or press **F2** to edit in place. The **fx** bar shows the active cell address and lets you edit its contents. Press **Enter** to commit or **Escape** to cancel.
+- Drag across cells to select a rectangle. Click a row number or column letter to select a whole row or column. Shift extends a selection and Ctrl toggles individual headers. **Delete** clears the selected cells.
+- Drag a header divider to resize a row or column. Double-click a column divider to AutoFit it or a row divider to reset its height.
+- Use **Ctrl+O** to open, **Ctrl+S** to save, and **Ctrl+Shift+S** to save as. The browser uses its native clipboard shortcuts for cut, copy, and paste.
 
 ## Build, run, and test
 
-Requires Windows and the .NET 10.0.4xx SDK. Packages restore from NuGet.org; a sibling
-Broiler checkout is not required.
+Use the .NET 10 SDK specified in [global.json](global.json). Run these commands from the Broiler.Cells repository root. Packages restore from NuGet.org.
 
 ```powershell
-dotnet build Broiler.Cells.slnx -c Release
+# Windows
+dotnet build Broiler.Windows.Cells.slnx -c Release
 dotnet run --project src/Broiler.Cells.Windows -c Release
-dotnet test tests/Broiler.Cells.Tests -c Release
+
+# Linux with X11
+dotnet build Broiler.Linux.Cells.slnx -c Release
+dotnet run --project src/Broiler.Cells.Linux -c Release -- --window --until-close
+
+# Android (requires the android workload)
+dotnet build Broiler.Android.Cells.slnx -c Release
+
+# WebAssembly (requires the wasm-tools workload)
+dotnet publish src/Broiler.Cells.WebAssembly/Broiler.Cells.WebAssembly.csproj -c Release
+
+# Tests
+dotnet test Broiler.Cells.Tests.slnx -c Release
 ```
 
-Resize the window to expose scrollbars. Drag their thumbs, use the mouse wheel
-(Shift+wheel horizontally), or Tab into an overflowing viewport and use arrow or
-Page keys to scroll.
+## Reusable grid
 
-Click a cell to select it. Navigate with arrow keys. Double-click or press F2 to
-edit the cell in place. Typing while a cell is selected replaces its contents.
-Press Enter to commit an edit, Escape to cancel, or Delete to clear the selected
-cells.
+`Broiler.Cells.Core` holds the workbook and sheet models, formula integration, and serializers. `Broiler.Cells.Controls` provides `CellGrid`, `CellControl`, and `CellEditLine` for embedding grids with optional coordinate headers. `Broiler.Cells.UI` provides the shared application view and commands for the four platform projects. See the [application design](docs/design.md) for control APIs and embedding details.
 
-The sample is defined in `CellsWindow.cs`; sheets up to 100 × 100 can be supplied
-through `new SheetModel(rows, columns, initialValue)`.
+The [roadmap](docs/roadmap.md) records the original scaffold milestones. The [publication guide](docs/publishing.md) describes the release workflow.
 
-ODS/XLSX support and remaining work are described in [Spreadsheet file support](docs/spreadsheet-file-support.md).
+## License
 
-Worksheet tabs support selecting, adding, renaming and removing sheets. Workbook exports retain edits across all sheets; CSV exports the selected sheet only.
-
-Cells supports Auto/Text/Number/Boolean/Date/Error/Formula entry modes and basic number formatting. Same-worksheet formulas use the Documents evaluator; cross-sheet references remain unsupported. See [Formula integration](docs/formula-integration.md).
+[Apache License 2.0](LICENSE).

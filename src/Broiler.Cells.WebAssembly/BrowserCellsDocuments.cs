@@ -62,7 +62,7 @@ internal static partial class BrowserCellsApp
             _app.CellEditLine.CancelEdit(); _app.CellControl.Grid.Focus();
             _generation++; _revision++; _modified = false; _name = "Spreadsheet.csv";
             BrowserInterop.ReportOperation("New", "New sheet. Local recovery is available; export a separate backup.");
-        } else if (action == "open") BrowserInterop.RequestOpenFile(".csv,.xlsx,.ods");
+        } else if (action == "open") BrowserInterop.RequestOpenFile(".csv,.xls,.xlsx,.ods");
         PublishDocumentState();
     });
 

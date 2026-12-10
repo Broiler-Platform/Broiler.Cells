@@ -11,17 +11,19 @@ using Broiler.Documents.Model;
 using Broiler.Documents.Model.Spreadsheets;
 using Broiler.Documents.Ods;
 using Broiler.Documents.Pdf;
+using Broiler.Documents.Xls;
 using Broiler.Documents.Xlsx;
 
 namespace Broiler.Cells.Core;
 
-/// <summary>Comprehensive CSV, TSV, Markdown, HTML, PDF, XLSX and ODS import/export for Broiler Cells.</summary>
+/// <summary>Comprehensive CSV, TSV, Markdown, HTML, PDF, XLS, XLSX and ODS serialization for Broiler Cells.</summary>
 public static class SheetDocumentSerializer
 {
-    public static bool IsWorkbook(string name) => Path.GetExtension(name).ToLowerInvariant() is ".xlsx" or ".ods";
+    public static bool IsWorkbook(string name) => Path.GetExtension(name).ToLowerInvariant() is ".xls" or ".xlsx" or ".ods";
 
     private static DocumentCodec Codec(string name) => Path.GetExtension(name).ToLowerInvariant() switch
     {
+        ".xls" => new XlsDocumentCodec(),
         ".xlsx" => new XlsxDocumentCodec(),
         ".ods" => new OdsDocumentCodec(),
         ".html" or ".htm" => new HtmlDocumentCodec(),
@@ -76,6 +78,7 @@ public static class SheetDocumentSerializer
         }
         var workbook = result switch
         {
+            XlsReadResult { Workbook: { } xls } => xls,
             XlsxReadResult xlsx => xlsx.Workbook,
             OdsReadResult ods => ods.Workbook,
             _ => throw new InvalidDataException("No workbook model was returned."),
@@ -360,12 +363,23 @@ public static class SheetDocumentSerializer
         }
 
         var workbook = ToSpreadsheetWorkbook(sheet);
-        var written = Codec(name).Write(workbook.ToRichTextDocument(), output);
+        bool isXls = ext.Equals(".xls", StringComparison.OrdinalIgnoreCase);
+        // The XLS codec can emit bytes for a partial export. Only publish complete exports.
+        using var xlsOutput = isXls ? new MemoryStream() : null;
+        var written = Codec(name).Write(workbook.ToRichTextDocument(), xlsOutput ?? output);
         if (written.Status != DocumentResultStatus.Success)
         {
+            if (isXls)
+                throw new InvalidDataException("XLS export could not preserve this workbook. Try XLSX or ODS. " +
+                    string.Join("; ", written.Diagnostics.Select(d => d.Code + ": " + d.Message)));
             if (written.Diagnostics.Any(d => d.Code == "ods.number-format"))
                 throw new NotSupportedException("ODS export does not support number format: " + string.Join("; ", written.Diagnostics.Where(d => d.Code == "ods.number-format").Select(d => d.Message)));
             throw new InvalidDataException("Workbook export was incomplete: " + string.Join("; ", written.Diagnostics.Select(d => d.Message)));
+        }
+        if (xlsOutput is not null)
+        {
+            xlsOutput.Position = 0;
+            xlsOutput.CopyTo(output);
         }
     }
 

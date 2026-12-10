@@ -333,7 +333,13 @@ document.getElementById('cells-export').addEventListener('close', async event =>
         if (!prepared) return;
         const [name, base64] = prepared.split('\0');
         const binary = atob(base64), bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
-        const url = URL.createObjectURL(new Blob([bytes], { type: name.toLowerCase().endsWith('.xlsx') ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : name.toLowerCase().endsWith('.ods') ? 'application/vnd.oasis.opendocument.spreadsheet' : 'text/csv;charset=utf-8' }));
+        const extension = name.slice(name.lastIndexOf('.')).toLowerCase();
+        const workbookTypes = {
+            '.xls': 'application/vnd.ms-excel',
+            '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            '.ods': 'application/vnd.oasis.opendocument.spreadsheet',
+        };
+        const url = URL.createObjectURL(new Blob([bytes], { type: workbookTypes[extension] ?? 'text/csv;charset=utf-8' }));
         const anchor = document.createElement('a'); anchor.href = url; anchor.download = name;
         document.body.append(anchor); anchor.click(); anchor.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
         cellsExports.ExportCompleted('ExportInitiated', '');

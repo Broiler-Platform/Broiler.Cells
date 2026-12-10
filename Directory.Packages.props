@@ -5,6 +5,7 @@
   <ItemGroup>
     <PackageVersion Include="Broiler.Documents" Version="0.1.0-preview.52" />
     <PackageVersion Include="Broiler.Documents.Model" Version="0.1.0-preview.39" />
+    <PackageVersion Include="Broiler.Documents.Xls" Version="0.1.0-preview.39" />
     <PackageVersion Include="Broiler.Documents.Xlsx" Version="0.1.0-preview.39" />
     <PackageVersion Include="Broiler.Documents.Ods" Version="0.1.0-preview.39" />
     <PackageVersion Include="Broiler.Documents.Csv" Version="0.1.0-preview.39" />
