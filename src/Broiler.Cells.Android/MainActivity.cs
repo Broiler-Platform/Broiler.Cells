@@ -53,6 +53,7 @@ public sealed class MainActivity : Activity
             _host,
             Finish,
             compactMode: true,
+            defaultCulture: System.Globalization.CultureInfo.CurrentCulture,
             openUrl: url => StartActivity(new global::Android.Content.Intent(
                 global::Android.Content.Intent.ActionView,
                 global::Android.Net.Uri.Parse(url.AbsoluteUri))));

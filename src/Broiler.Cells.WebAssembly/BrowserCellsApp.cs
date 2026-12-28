@@ -62,6 +62,7 @@ internal static partial class BrowserCellsApp
         _app = new CellsApp(
             appUiHost,
             requestClose: static () => { },
+            defaultCulture: System.Globalization.CultureInfo.CurrentCulture,
             setWindowTitle: BrowserInterop.SetTitle,
             openUrl: url => BrowserInterop.OpenUrl(url.AbsoluteUri),
             fileAction: FileAction,

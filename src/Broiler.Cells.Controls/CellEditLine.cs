@@ -144,7 +144,7 @@ public sealed class CellEditLine : UiElement
         _cellControl?.CancelEdit();
         if (_cellControl is { SelectedCell: { } pos })
         {
-            _editBox.Text = _cellControl.Sheet.GetEditText(pos.Row, pos.Column);
+            _editBox.Text = _cellControl.Sheet.GetLocalEditText(pos.Row, pos.Column);
         }
         else
         {
@@ -179,7 +179,7 @@ public sealed class CellEditLine : UiElement
     {
         if (_cellControl?.SelectedCell == e.Position)
         {
-            _editBox.Text = _cellControl.Sheet.GetEditText(e.Position.Row, e.Position.Column);
+            _editBox.Text = _cellControl.Sheet.GetLocalEditText(e.Position.Row, e.Position.Column);
         }
     }
 
@@ -188,7 +188,7 @@ public sealed class CellEditLine : UiElement
         if (position is { } pos && _cellControl is not null)
         {
             _addressLabel.Text = pos.ToAddress();
-            _editBox.Text = _cellControl.Sheet.GetEditText(pos.Row, pos.Column);
+            _editBox.Text = _cellControl.Sheet.GetLocalEditText(pos.Row, pos.Column);
         }
         else
         {

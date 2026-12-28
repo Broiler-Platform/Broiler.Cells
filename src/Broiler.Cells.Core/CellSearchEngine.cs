@@ -65,11 +65,11 @@ public static class CellSearchEngine
         }
         else if (options.SearchFormulas)
         {
-            target = sheet.GetContent(row, column).Formula ?? sheet.GetEditText(row, column);
+            target = sheet.GetContent(row, column).Formula ?? sheet.GetLocalEditText(row, column);
         }
         else
         {
-            target = sheet[row, column];
+            target = sheet.GetDisplayText(row, column);
         }
 
         if (string.IsNullOrEmpty(target))
@@ -127,8 +127,8 @@ public static class CellSearchEngine
             if (IsMatch(sheet, pos.Row, pos.Column, options, out int matchIdx, out int matchLen))
             {
                 string matchValue = options.SearchNotes
-                    ? sheet.GetCellNote(pos.Row, pos.Column)?.Text ?? sheet[pos.Row, pos.Column]
-                    : sheet[pos.Row, pos.Column];
+                    ? sheet.GetCellNote(pos.Row, pos.Column)?.Text ?? sheet.GetDisplayText(pos.Row, pos.Column)
+                    : sheet.GetDisplayText(pos.Row, pos.Column);
 
                 results.Add(new CellSearchResult(
                     sid,
@@ -365,11 +365,11 @@ public static class CellSearchEngine
         string target;
         if (options.SearchFormulas)
         {
-            target = sheet.GetContent(position.Row, position.Column).Formula ?? sheet.GetEditText(position.Row, position.Column);
+            target = sheet.GetContent(position.Row, position.Column).Formula ?? sheet.GetLocalEditText(position.Row, position.Column);
         }
         else
         {
-            target = sheet.GetEditText(position.Row, position.Column);
+            target = sheet.GetLocalEditText(position.Row, position.Column);
         }
 
         string replacement;
@@ -385,7 +385,7 @@ public static class CellSearchEngine
         }
 
         var mode = (options.SearchFormulas || replacement.StartsWith('=')) ? CellEntryMode.Formula : CellEntryMode.Auto;
-        sheet.SetInput(position.Row, position.Column, replacement, mode);
+        sheet.SetLocalInput(position.Row, position.Column, replacement, mode);
         return true;
     }
 

@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using Broiler.Cells.Controls;
 using Broiler.Cells.Core;
 using Broiler.Graphics;
@@ -44,7 +45,8 @@ public sealed class CellsApp : IDisposable
         Action<string>? fileAction = null,
         Action<string>? webAction = null,
         Action<bool>? setTicking = null,
-        IUiPrintHost? printHost = null)
+        IUiPrintHost? printHost = null,
+        CultureInfo? defaultCulture = null)
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
         _requestClose = requestClose ?? throw new ArgumentNullException(nameof(requestClose));
@@ -57,7 +59,7 @@ public sealed class CellsApp : IDisposable
             .Build(_host);
 
         SheetModel sheet = initialSheet ?? CreateDefaultSheet();
-        _view = new CellsView(sheet, compactMode: _compactMode, fileAction: fileAction, webAction: webAction, printHost: printHost ?? (host as IUiPrintHost))
+        _view = new CellsView(sheet, compactMode: _compactMode, fileAction: fileAction, webAction: webAction, printHost: printHost ?? (host as IUiPrintHost), defaultCulture: defaultCulture)
         {
             OpenUrl = openUrl,
             ViewportProvider = () => _host.ViewportSize,

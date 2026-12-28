@@ -9,7 +9,8 @@ namespace Broiler.Cells.Windows;
 /// </summary>
 public sealed class CellsView : Broiler.Cells.UI.CellsView
 {
-    public CellsView(SheetModel sheet, bool compactMode = false) : base(sheet, compactMode)
+    public CellsView(SheetModel sheet, bool compactMode = false, System.Globalization.CultureInfo? defaultCulture = null)
+        : base(sheet, compactMode, defaultCulture: defaultCulture)
     {
     }
 }

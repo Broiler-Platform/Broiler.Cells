@@ -185,7 +185,10 @@ public static class SheetDocumentSerializer
         return sheet;
     }
 
-    public static SpreadsheetWorkbook ToSpreadsheetWorkbook(SheetModel sheet)
+    /// <summary>The workbook to store in a file. Its cell text is invariant whatever the workbook's locale.</summary>
+    public static SpreadsheetWorkbook ToSpreadsheetWorkbook(SheetModel sheet) => ToSpreadsheetWorkbook(sheet, localized: false);
+
+    private static SpreadsheetWorkbook ToSpreadsheetWorkbook(SheetModel sheet, bool localized)
     {
         var editing = sheet.Workbook ?? new WorkbookModel(sheet);
         var worksheets = new List<SpreadsheetWorksheet>();
@@ -209,7 +212,7 @@ public static class SheetDocumentSerializer
                     var address = new CellAddress(row, col);
                     SpreadsheetCell? old = null;
                     originalCells?.TryGetValue(address, out old);
-                    string text = grid[row, col];
+                    string text = localized ? grid.GetDisplayText(row, col) : grid[row, col];
                     int colSpan = 1;
                     int rowSpan = 1;
                     if (grid.TryGetMerge(row, col, out int r0, out int c0, out int cs, out int rs))
@@ -314,10 +317,11 @@ public static class SheetDocumentSerializer
         return new SpreadsheetWorkbook(worksheets);
     }
 
+    /// <summary>The workbook as pages to print or export, with cell text in the workbook's locale.</summary>
     public static RichTextDocument ToRichTextDocument(SheetModel sheet, WorksheetPrintSetup? printSetup = null)
     {
         var setup = printSetup ?? sheet.PrintSetup;
-        var workbook = ToSpreadsheetWorkbook(sheet);
+        var workbook = ToSpreadsheetWorkbook(sheet, localized: true);
         return workbook.ToRichTextDocument(
             pageGeometry: setup.ToPageGeometry(),
             printsSheets: true,

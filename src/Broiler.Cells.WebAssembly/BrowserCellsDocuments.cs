@@ -135,7 +135,7 @@ internal static partial class BrowserCellsApp
     internal static string SelectedCellText()
     {
         _dispatcher?.Drain(); if (!CommitPendingEdits()) return string.Empty;
-        return _app?.CellControl.SelectedCell is { } cell ? _app.CellControl.Sheet[cell.Row, cell.Column] : string.Empty;
+        return _app?.CellControl.SelectedCell is { } cell ? _app.CellControl.Sheet.GetDisplayText(cell.Row, cell.Column) : string.Empty;
     }
 
     internal static string SheetSnapshot()

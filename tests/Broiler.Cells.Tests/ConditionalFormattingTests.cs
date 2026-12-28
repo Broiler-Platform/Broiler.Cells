@@ -31,28 +31,20 @@ public sealed class ConditionalFormattingTests
     public void ConditionalFormatEngine_ReadsTextNumbers_OnlyWithSeparatorsThatGroupDigits(
         string text, string culture, double? expected)
     {
-        CultureInfo before = CultureInfo.CurrentCulture;
-        try
-        {
-            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
-            var sheet = new SheetModel(1, 1);
-            sheet[0, 0] = text;
-            Assert.True(sheet.GetContent(0, 0).Value.IsText);
+        var sheet = new SheetModel(1, 1);
+        _ = new WorkbookModel(sheet) { Culture = CultureInfo.GetCultureInfo(culture) };
+        sheet[0, 0] = text;
+        Assert.True(sheet.GetContent(0, 0).Value.IsText);
 
-            // Without an expected number, no rule on numbers may match: 15 would.
-            string low = ((expected ?? 0) - 0.001).ToString(CultureInfo.InvariantCulture);
-            string high = ((expected ?? 1e9) + 0.001).ToString(CultureInfo.InvariantCulture);
-            sheet.AddConditionalFormat(new ConditionalFormat(
-                [new CellRangeAddress(new CellAddress(0, 0), new CellAddress(0, 0))],
-                [new ConditionalFormatRule(ConditionalFormatRuleType.CellIs, ConditionalFormatOperator.Between,
-                    Formula1: low, Formula2: high, Style: new ConditionalFormatStyle(Shading: BColor.Green))]));
+        // Without an expected number, no rule on numbers may match: 15 would.
+        string low = ((expected ?? 0) - 0.001).ToString(CultureInfo.InvariantCulture);
+        string high = ((expected ?? 1e9) + 0.001).ToString(CultureInfo.InvariantCulture);
+        sheet.AddConditionalFormat(new ConditionalFormat(
+            [new CellRangeAddress(new CellAddress(0, 0), new CellAddress(0, 0))],
+            [new ConditionalFormatRule(ConditionalFormatRuleType.CellIs, ConditionalFormatOperator.Between,
+                Formula1: low, Formula2: high, Style: new ConditionalFormatStyle(Shading: BColor.Green))]));
 
-            Assert.Equal(expected is not null, ConditionalFormatEngine.Evaluate(sheet, 0, 0) is not null);
-        }
-        finally
-        {
-            CultureInfo.CurrentCulture = before;
-        }
+        Assert.Equal(expected is not null, ConditionalFormatEngine.Evaluate(sheet, 0, 0) is not null);
     }
 
     [Fact]

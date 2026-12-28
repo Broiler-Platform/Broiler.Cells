@@ -32,7 +32,7 @@ public readonly record struct ValidationResult(
 public static class DataValidationEngine
 {
     /// <summary>
-    /// Validates an input string against any data validation rule configured on the specified cell.
+    /// Validates text typed in the workbook's locale against any data validation rule configured on the specified cell.
     /// </summary>
     public static ValidationResult Validate(SheetModel sheet, int row, int col, string input, DataValidation? dv = null)
     {
@@ -52,19 +52,24 @@ public static class DataValidationEngine
             return ValidationResult.Failure(dv, "A non-blank value is required for this cell.");
         }
 
+        // Rules hold invariant numbers and dates. Text the locale reads as neither must not pass for one.
+        CultureInfo culture = sheet.Culture;
+        var (value, mode) = CellLocale.ToInvariantInput(text.Trim(), CellEntryMode.Auto, culture);
+        string? typed = mode == CellEntryMode.Text ? null : value;
+
         switch (dv.Type)
         {
             case DataValidationType.List:
-                return ValidateList(sheet, row, col, dv, text);
+                return ValidateList(sheet, row, col, dv, value);
 
             case DataValidationType.WholeNumber:
-                return ValidateWholeNumber(dv, text);
+                return ValidateWholeNumber(dv, typed);
 
             case DataValidationType.Decimal:
-                return ValidateDecimal(dv, text);
+                return ValidateDecimal(dv, typed);
 
             case DataValidationType.Date:
-                return ValidateDate(dv, text);
+                return ValidateDate(dv, typed, culture);
 
             case DataValidationType.TextLength:
                 return ValidateTextLength(dv, text);
@@ -153,10 +158,9 @@ public static class DataValidationEngine
         return ValidationResult.Failure(dv, "The value does not match any allowed item in the list.");
     }
 
-    private static ValidationResult ValidateWholeNumber(DataValidation dv, string text)
+    private static ValidationResult ValidateWholeNumber(DataValidation dv, string? text)
     {
-        if (!long.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long val) &&
-            !long.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.CurrentCulture, out val))
+        if (!long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long val))
         {
             return ValidationResult.Failure(dv, "The value must be an integer whole number.");
         }
@@ -170,10 +174,9 @@ public static class DataValidationEngine
         return ValidationResult.Success;
     }
 
-    private static ValidationResult ValidateDecimal(DataValidation dv, string text)
+    private static ValidationResult ValidateDecimal(DataValidation dv, string? text)
     {
-        if (!double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double val) &&
-            !double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.CurrentCulture, out val))
+        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double val))
         {
             return ValidationResult.Failure(dv, "The value must be a valid number.");
         }
@@ -187,18 +190,20 @@ public static class DataValidationEngine
         return ValidationResult.Success;
     }
 
-    private static ValidationResult ValidateDate(DataValidation dv, string text)
+    private static ValidationResult ValidateDate(DataValidation dv, string? text, CultureInfo culture)
     {
-        if (!DateTime.TryParse(text.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime val) &&
-            !DateTime.TryParse(text.Trim(), CultureInfo.CurrentCulture, DateTimeStyles.None, out val))
+        // In a workbook with a locale, only what the cell will store as a date is one.
+        DateTime val = default;
+        if (text is null || !(CellLocale.TryReadIsoDate(text, out val)
+            || (CellLocale.IsInvariant(culture) && DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out val))))
         {
             return ValidationResult.Failure(dv, "The value must be a valid date.");
         }
 
         bool hasF1 = DateTime.TryParse(dv.Formula1, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime f1) ||
-                     DateTime.TryParse(dv.Formula1, CultureInfo.CurrentCulture, DateTimeStyles.None, out f1);
+                     DateTime.TryParse(dv.Formula1, culture, DateTimeStyles.None, out f1);
         bool hasF2 = DateTime.TryParse(dv.Formula2, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime f2) ||
-                     DateTime.TryParse(dv.Formula2, CultureInfo.CurrentCulture, DateTimeStyles.None, out f2);
+                     DateTime.TryParse(dv.Formula2, culture, DateTimeStyles.None, out f2);
 
         if (!EvaluateOperator(dv.Operator, val.Ticks, hasF1 ? f1.Ticks : 0, hasF2 ? f2.Ticks : 0))
             return ValidationResult.Failure(dv, "The date entered does not meet the specified criteria.");

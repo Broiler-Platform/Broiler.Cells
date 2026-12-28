@@ -65,8 +65,9 @@ public static class ConditionalFormatEngine
         CellRangeAddress range)
     {
         var content = sheet.GetContent(row, col);
-        string text = sheet[row, col];
-        double? numVal = GetNumericValue(content, text);
+        string stored = sheet[row, col];
+        string text = sheet.GetDisplayText(row, col);
+        double? numVal = GetNumericValue(content, stored, sheet.Culture);
 
         switch (rule.Type)
         {
@@ -116,12 +117,12 @@ public static class ConditionalFormatEngine
                 return null;
 
             case ConditionalFormatRuleType.DuplicateValues:
-                if (IsDuplicate(sheet, row, col, text, range))
+                if (IsDuplicate(sheet, row, col, stored, range))
                     return rule.Style;
                 return null;
 
             case ConditionalFormatRuleType.UniqueValues:
-                if (IsUnique(sheet, row, col, text, range))
+                if (IsUnique(sheet, row, col, stored, range))
                     return rule.Style;
                 return null;
 
@@ -151,13 +152,13 @@ public static class ConditionalFormatEngine
         return false;
     }
 
-    private static double? GetNumericValue(CellContent content, string text)
+    private static double? GetNumericValue(CellContent content, string text, CultureInfo culture)
     {
         if (content.Value.IsNumber)
             return content.Value.Number;
 
         if (TryParseNumber(text, CultureInfo.InvariantCulture, out double number) ||
-            TryParseNumber(text, CultureInfo.CurrentCulture, out number))
+            TryParseNumber(text, culture, out number))
             return number;
 
         return null;
@@ -310,7 +311,7 @@ public static class ConditionalFormatEngine
             {
                 for (int c = startC; c <= endC; c++)
                 {
-                    var val = GetNumericValue(sheet.GetContent(r, c), sheet[r, c]);
+                    var val = GetNumericValue(sheet.GetContent(r, c), sheet[r, c], sheet.Culture);
                     if (val.HasValue)
                     {
                         if (cs.MinValue is null && val.Value < min) min = val.Value;

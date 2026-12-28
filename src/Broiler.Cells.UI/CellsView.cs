@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Threading.Tasks;
@@ -71,6 +72,10 @@ public class CellsView : UiElement
     private readonly StandardButton _removeSheet = new() { Text = "Remove", ToolTipText = "Remove worksheet" };
     private readonly System.Collections.Generic.Dictionary<string, CellPosition> _sheetSelections = [];
     private WorkbookModel _workbook = null!;
+    private static readonly string[] LocaleChoices =
+        ["en-US", "en-GB", "de-DE", "de-AT", "de-CH", "fr-FR", "es-ES", "it-IT", "nl-NL", "pl-PL", "pt-BR", "sv-SE", "ja-JP", "hi-IN"];
+    private readonly CultureInfo? _defaultCulture;
+    private readonly List<(UiMenuItem Item, CultureInfo Culture)> _localeItems = [];
     private WorksheetModel? _displayedWorksheet;
     private readonly StandardButton _previousSheet = new() { Text = "‹", AccessibleName = "Previous worksheet", ToolTipText = "Previous worksheet" };
     private readonly StandardButton _nextSheet = new() { Text = "›", AccessibleName = "Next worksheet", ToolTipText = "Next worksheet" };
@@ -112,13 +117,14 @@ public class CellsView : UiElement
     public bool IsSortDialogVisible => _sortDialog.IsPanelVisible;
     public string? LastValidationError => _lastValidationError;
     public ValidationResult? LastValidationResult => _lastValidationResult;
-    public CellsView(SheetModel sheet, bool compactMode = false, Action<string>? fileAction = null, Action<string>? webAction = null, IUiPrintHost? printHost = null)
+    public CellsView(SheetModel sheet, bool compactMode = false, Action<string>? fileAction = null, Action<string>? webAction = null, IUiPrintHost? printHost = null, CultureInfo? defaultCulture = null)
     {
         ArgumentNullException.ThrowIfNull(sheet);
         _compactMode = compactMode;
         _fileAction = fileAction;
         _webAction = webAction;
         _printHost = printHost;
+        _defaultCulture = defaultCulture;
         AccessibleName = "Broiler Cells";
         _dispatcher = new StandardCommandDispatcher();
         _dispatcher.Add(new StandardCommand("file.new", NewDocument));
@@ -396,9 +402,14 @@ public class CellsView : UiElement
         {
             _workbook.StructureChanged -= WorkbookStructureChanged;
             _workbook.SelectionChanged -= WorkbookSelectionChanged;
+            _workbook.CultureChanged -= WorkbookCultureChanged;
         }
 
         _workbook = sheet.Workbook ?? new WorkbookModel(sheet);
+        // No supported file states a workbook locale, so a document starts in the host's.
+        if (!_workbook.HasCulture && _defaultCulture is not null) _workbook.Culture = _defaultCulture;
+        _workbook.CultureChanged += WorkbookCultureChanged;
+        ShowCheckedLocale();
         _workbook.StructureChanged += WorkbookStructureChanged;
         _workbook.SelectionChanged += WorkbookSelectionChanged;
         _displayedWorksheet = null;
@@ -575,6 +586,56 @@ public class CellsView : UiElement
         RefreshWorksheetTabs();
     }
 
+    /// <summary>Shows and reads the workbook's cells in another locale. Its values do not change.</summary>
+    public void SetWorkbookCulture(CultureInfo culture)
+    {
+        ArgumentNullException.ThrowIfNull(culture);
+        CommitWorksheetEdit(); // Pending text was typed in the old locale.
+        _workbook.Culture = culture;
+        _status.Text = $"Workbook locale: {LocaleName(culture)}. Files do not store it.";
+        Invalidate(UiInvalidationKind.Render);
+    }
+
+    private void WorkbookCultureChanged(object? sender, EventArgs args)
+    {
+        ShowCheckedLocale();
+        _cellControl.Grid.RefreshDisplay();
+        if (_cellControl.SelectedCell is { } cell && !_cellControl.Grid.IsEditing)
+            _cellEditLine.Text = _cellControl.Sheet.GetLocalEditText(cell.Row, cell.Column);
+        Invalidate(UiInvalidationKind.Render | UiInvalidationKind.Semantic);
+    }
+
+    private void ShowCheckedLocale()
+    {
+        foreach (var (item, culture) in _localeItems)
+            item.IsChecked = culture.Name == _workbook.Culture.Name;
+    }
+
+    private static string LocaleName(CultureInfo culture) =>
+        culture.Name.Length == 0 ? "Neutral (1234.5, 2026-12-31)" : $"{culture.EnglishName} ({culture.Name})";
+
+    private UiMenuItem BuildLocaleMenu()
+    {
+        var menu = new UiMenuItem("format.locale", "Workbook Locale") { AccessKey = 'L' };
+        var cultures = new List<CultureInfo> { CultureInfo.InvariantCulture };
+        if (_defaultCulture is { Name.Length: > 0 }) cultures.Add(_defaultCulture);
+        foreach (string name in LocaleChoices)
+        {
+            // A browser build carries only some cultures.
+            try { cultures.Add(CultureInfo.GetCultureInfo(name)); }
+            catch (CultureNotFoundException) { }
+        }
+        foreach (var culture in cultures.DistinctBy(c => c.Name))
+        {
+            string command = "format.locale." + (culture.Name.Length == 0 ? "neutral" : culture.Name);
+            _dispatcher.Add(new StandardCommand(command, () => TryWorksheetOperation(() => SetWorkbookCulture(culture))));
+            var item = new UiMenuItem(command, LocaleName(culture)) { CommandName = command, IsCheckable = true };
+            _localeItems.Add((item, culture));
+            menu.Children.Add(item);
+        }
+        return menu;
+    }
+
     private void WorkbookSelectionChanged(object? sender, EventArgs args)
     {
         ShowWorksheet();
@@ -684,6 +745,7 @@ public class CellsView : UiElement
         condMenu.Children.Add(new UiMenuItem("format.conditional.sep2", "") { IsSeparator = true });
         condMenu.Children.Add(new UiMenuItem("format.conditional.manage", "Manage Rules...") { CommandName = "format.conditional.manage" });
         formatMenu.Children.Add(condMenu);
+        formatMenu.Children.Add(BuildLocaleMenu());
 
         var dataMenu = new UiMenuItem("menu.data", "Data") { AccessKey = 'D' };
         dataMenu.Children.Add(new UiMenuItem("data.sort-az", "Sort A to Z") { AccessKey = 'S', CommandName = "data.sort-az" });
@@ -1037,13 +1099,13 @@ public class CellsView : UiElement
         if (range is not { } r)
         {
             if (_cellControl.SelectedCell is { } pos)
-                clipboard.SetText(_cellControl.Sheet[pos.Row, pos.Column]);
+                clipboard.SetText(_cellControl.Sheet.GetDisplayText(pos.Row, pos.Column));
             return;
         }
 
         if (r.StartRow == r.EndRow && r.StartCol == r.EndCol)
         {
-            clipboard.SetText(_cellControl.Sheet[r.StartRow, r.StartCol]);
+            clipboard.SetText(_cellControl.Sheet.GetDisplayText(r.StartRow, r.StartCol));
             return;
         }
 
@@ -1054,7 +1116,7 @@ public class CellsView : UiElement
             for (int col = r.StartCol; col <= r.EndCol; col++)
             {
                 if (col > r.StartCol) sb.Append('\t');
-                string text = _cellControl.Sheet[row, col];
+                string text = _cellControl.Sheet.GetDisplayText(row, col);
                 if (text.Contains('\t') || text.Contains('\n') || text.Contains('\r') || text.Contains('"'))
                     sb.Append('"').Append(text.Replace("\"", "\"\"")).Append('"');
                 else
@@ -1287,7 +1349,7 @@ public class CellsView : UiElement
 
     public UiWindow? OpenNewWindow()
     {
-        var secondaryView = new CellsView(_cellControl.Sheet, _compactMode, _fileAction, _webAction, _printHost)
+        var secondaryView = new CellsView(_cellControl.Sheet, _compactMode, _fileAction, _webAction, _printHost, _defaultCulture)
         {
             CurrentFilePath = _currentFilePath,
             ViewportProvider = ViewportProvider,
@@ -2390,6 +2452,7 @@ public class CellsView : UiElement
         {
             _workbook.StructureChanged -= WorkbookStructureChanged;
             _workbook.SelectionChanged -= WorkbookSelectionChanged;
+            _workbook.CultureChanged -= WorkbookCultureChanged;
         }
 
         base.Dispose(disposing);
@@ -2474,7 +2537,7 @@ public class CellsView : UiElement
         int row = sel.Row;
         int col = sel.Column;
         string addr = new Broiler.Documents.Model.CellAddress(row, col).Format();
-        string currentText = _cellControl.Sheet[row, col];
+        string currentText = _cellControl.Sheet.GetDisplayText(row, col);
         var existingLink = _cellControl.Sheet.GetCellHyperlink(row, col);
 
         _hyperlinkPanel.Show(row, col, addr, currentText, existingLink, _workbook);
@@ -2503,7 +2566,7 @@ public class CellsView : UiElement
 
     private void OnHyperlinkApplied(int row, int column, string target, string? tooltip, string? displayText)
     {
-        if (!string.IsNullOrEmpty(displayText) && displayText != _cellControl.Sheet[row, column])
+        if (!string.IsNullOrEmpty(displayText) && displayText != _cellControl.Sheet.GetDisplayText(row, column))
         {
             _cellControl.SetCellValue(row, column, displayText);
             _cellEditLine.Text = displayText;
@@ -2605,11 +2668,13 @@ public class CellsView : UiElement
 
     public void ShowValidationPicklist(int row, int col, DataValidation dv, BRect btnBounds)
     {
-        var items = DataValidationEngine.GetValidationListItems(_cellControl.Sheet, row, col, dv);
+        // Choosing an item enters it as typed text, so show it as the workbook's locale writes it.
+        var items = DataValidationEngine.GetValidationListItems(_cellControl.Sheet, row, col, dv)
+            .Select(item => CellLocale.ToLocalText(item, _cellControl.Sheet.Culture)).ToList();
         if (items.Count == 0)
             return;
 
-        string currentVal = _cellControl.Sheet[row, col];
+        string currentVal = _cellControl.Sheet.GetDisplayText(row, col);
         _validationPicklistPopup.Show(row, col, items, btnBounds, currentVal);
         Invalidate(UiInvalidationKind.Measure | UiInvalidationKind.Arrange | UiInvalidationKind.Render);
     }

@@ -193,7 +193,7 @@ public static class TableSortEngine
         }
         else
         {
-            sheet[targetRow, targetCol] = src.Text;
+            sheet.SetValue(targetRow, targetCol, content, src.Text);
         }
 
         sheet.SetCellFont(targetRow, targetCol, content.Font);
