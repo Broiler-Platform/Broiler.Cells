@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using Broiler.Cells.Controls;
@@ -19,6 +20,41 @@ namespace Broiler.Cells.Tests;
 
 public sealed class ConditionalFormattingTests
 {
+    [Theory]
+    [InlineData("1,5", "de-DE", 1.5)]
+    [InlineData("0,500", "de-DE", 0.5)]
+    [InlineData("1.234,56", "de-DE", 1234.56)]
+    [InlineData("1,5", "en-US", null)]
+    [InlineData("1,234", "en-US", 1234.0)]
+    [InlineData("-1,234,567.5", "en-US", -1234567.5)]
+    [InlineData("12,34,567", "en-US", 1234567.0)]
+    public void ConditionalFormatEngine_ReadsTextNumbers_OnlyWithSeparatorsThatGroupDigits(
+        string text, string culture, double? expected)
+    {
+        CultureInfo before = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+            var sheet = new SheetModel(1, 1);
+            sheet[0, 0] = text;
+            Assert.True(sheet.GetContent(0, 0).Value.IsText);
+
+            // Without an expected number, no rule on numbers may match: 15 would.
+            string low = ((expected ?? 0) - 0.001).ToString(CultureInfo.InvariantCulture);
+            string high = ((expected ?? 1e9) + 0.001).ToString(CultureInfo.InvariantCulture);
+            sheet.AddConditionalFormat(new ConditionalFormat(
+                [new CellRangeAddress(new CellAddress(0, 0), new CellAddress(0, 0))],
+                [new ConditionalFormatRule(ConditionalFormatRuleType.CellIs, ConditionalFormatOperator.Between,
+                    Formula1: low, Formula2: high, Style: new ConditionalFormatStyle(Shading: BColor.Green))]));
+
+            Assert.Equal(expected is not null, ConditionalFormatEngine.Evaluate(sheet, 0, 0) is not null);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = before;
+        }
+    }
+
     [Fact]
     public void SheetModel_ConditionalFormats_Management_And_Events()
     {
