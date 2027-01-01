@@ -318,8 +318,8 @@ public partial class CellsView
         (string, Action) export = (FormatOmissions.IsTextOnly(path) ? $"Export “{active}” as {format}" : $"Export as {format}", () => Write(path, holdsWorkbook: false, completed));
         (string, Action) cancel = ("Cancel", () => completed?.Invoke(SaveOutcome.Cancelled));
 
-        // The XLS writer refuses an incomplete export altogether, so it is not offered.
-        bool canExport = !path.EndsWith(".xls", StringComparison.OrdinalIgnoreCase);
+        // Some writers refuse an incomplete export altogether, so it is not offered.
+        bool canExport = !Array.Exists(omissions, o => o.StopsExport);
         Ask(owner, "This format leaves work out", explanation + FormatOmissions.Describe(omissions) + ".",
             canExport ? [asWorkbook, export, cancel] : [asWorkbook, cancel]);
     }

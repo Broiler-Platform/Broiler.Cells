@@ -1220,11 +1220,17 @@ public partial class CellsView : UiElement
         if (e.IsHandled)
             return;
 
-        if (e.Hyperlink.IsInternal)
+        // Only web and mail addresses leave the application. Anything else could name a program to start.
+        string target = e.Hyperlink.Target;
+        if (!CellLinks.IsAddress(target))
         {
-            // Another worksheet closes the editors of this one, so entries in them are settled first.
-            if (Array.Exists(_editors, editor => editor.HasEdits) && _cellControl.TryResolve(e.Hyperlink, out var sheet, out _) && !ReferenceEquals(sheet, _cellControl.Sheet))
+            if (!_cellControl.TryResolve(e.Hyperlink, out var sheet, out _))
             {
+                SetStatus($"Not opened: “{target}” is neither a place in this workbook nor a web address.");
+            }
+            else if (!ReferenceEquals(sheet, _cellControl.Sheet) && Array.Exists(_editors, editor => editor.HasEdits))
+            {
+                // Another worksheet closes the editors of this one, so entries in them are settled first.
                 e.IsHandled = true;
                 SettlePanels(() => _cellControl.NavigateHyperlink(e.Hyperlink));
             }
@@ -1233,7 +1239,6 @@ public partial class CellsView : UiElement
         }
 
         e.IsHandled = true;
-        string target = e.Hyperlink.Target;
         if (_webAction is not null)
         {
             _webAction(target);

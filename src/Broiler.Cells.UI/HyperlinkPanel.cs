@@ -17,6 +17,8 @@ public sealed class HyperlinkPanel : CellsPanel
 
     private readonly PanelRow _sheetsRow;
     private readonly SheetLinks _sheets;
+    private SheetModel? _from;
+    private string? _previousTarget;
 
     public HyperlinkPanel() : base("Link", PanelWidth, labelWidth: 84)
     {
@@ -28,7 +30,7 @@ public sealed class HyperlinkPanel : CellsPanel
         CancelButton = PanelControls.Button("Cancel", "Close without changes (Esc)", Hide);
         _sheets = new SheetLinks(name =>
         {
-            TargetEdit.Text = name.Any(c => !char.IsLetterOrDigit(c)) ? $"#'{name}'!A1" : $"#{name}!A1";
+            TargetEdit.Text = CellLinks.ToPlace(name);
             FocusField(TargetEdit);
         });
 
@@ -69,7 +71,9 @@ public sealed class HyperlinkPanel : CellsPanel
         TargetColumn = column;
         CellAddressText = a1Address;
         DisplayEdit.Text = currentText ?? string.Empty;
-        TargetEdit.Text = existingLink?.Target ?? string.Empty;
+        _previousTarget = existingLink?.Target;
+        _from = sheet ?? workbook?.SelectedSheet.Sheet;
+        TargetEdit.Text = _previousTarget ?? string.Empty;
         TooltipEdit.Text = existingLink?.Tooltip ?? string.Empty;
         RemoveButton.IsEnabled = existingLink is not null;
         _sheets.Show(workbook?.Sheets.Select(s => s.Name).Take(4) ?? []);
@@ -98,10 +102,31 @@ public sealed class HyperlinkPanel : CellsPanel
             return;
         }
 
+        if (target != _previousTarget && !TryComplete(ref target))
+        {
+            ShowError("Enter a web address with https://, a mail address with mailto:, or a place such as Sheet2!A1. Files keep no other links.", TargetEdit);
+            return;
+        }
+
         HyperlinkApplied?.Invoke(this, (TargetRow, TargetColumn, target,
             string.IsNullOrWhiteSpace(TooltipEdit.Text) ? null : TooltipEdit.Text.Trim(),
             string.IsNullOrWhiteSpace(DisplayEdit.Text) ? null : DisplayEdit.Text));
         Hide();
+    }
+
+    /// <summary>Accepts what files keep. Another link, such as the path of a file, would be gone after saving.</summary>
+    private bool TryComplete(ref string target)
+    {
+        if (target.StartsWith("www.", StringComparison.OrdinalIgnoreCase))
+            target = "https://" + target;
+        if (CellLinks.IsAddress(target))
+            return true;
+        if (_from is not null && !CellLinks.TryFindPlace(target, _from, out _, out _))
+            return false;
+
+        if (!target.StartsWith('#'))
+            target = "#" + target;
+        return true;
     }
 
     public void Remove()

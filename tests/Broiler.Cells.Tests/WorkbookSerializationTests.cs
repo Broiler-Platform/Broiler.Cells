@@ -349,4 +349,20 @@ public sealed class WorkbookSerializationTests
         return SheetDocumentSerializer.Load(stream, "copy" + extension);
     }
 
+    [Theory]
+    [InlineData(".xlsx")]
+    [InlineData(".ods")]
+    public void AnOpenedDateLooksAndIsEditedLikeADate(string extension)
+    {
+        var source = new SheetModel(5, 5);
+        source.SetInput(0, 0, "2026-02-03");
+        source.SetInput(1, 0, "2026-02-03");
+        source.SetNumberFormat(1, 0, "dd.mm.yyyy");
+        var sheet = Reopen(source, extension);
+        Assert.Equal(["2026-02-03", "03.02.2026"], [sheet[0, 0], sheet[1, 0]]);
+        Assert.Equal(["2026-02-03", "2026-02-03"], [sheet.GetEditText(0, 0), sheet.GetEditText(1, 0)]);
+
+        sheet.SetInput(1, 0, "2026-02-04");
+        Assert.Equal("04.02.2026", sheet[1, 0]);
+    }
 }

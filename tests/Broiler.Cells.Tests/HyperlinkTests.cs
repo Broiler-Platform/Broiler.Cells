@@ -287,4 +287,96 @@ public sealed class HyperlinkTests
         Assert.Null(sheet.GetCellHyperlink(1, 1));
         Assert.Equal("New Link Text", sheet[1, 1]);
     }
+
+    [Theory]
+    [InlineData("#B4", "Sheet1", "B4")]
+    [InlineData("b4", "Sheet1", "B4")]
+    [InlineData("#Sheet2!B4", "Sheet2", "B4")]
+    [InlineData("sheet2!$B$4:$C$9", "Sheet2", "B4")]
+    [InlineData("Sheet2.B4", "Sheet2", "B4")]
+    [InlineData("#Sheet2", "Sheet2", "A1")]
+    [InlineData("#'My sheet'!B4", "My sheet", "B4")]
+    [InlineData("'It''s mine'!B4", "It's mine", "B4")]
+    [InlineData("#'v1.2'!B4", "v1.2", "B4")]
+    [InlineData("v1.2", "v1.2", "A1")]
+    [InlineData("#Z1", null, null)] // the worksheet ends at J10
+    [InlineData("#Nowhere!A1", null, null)]
+    [InlineData("#", null, null)]
+    [InlineData("report.pdf", null, null)]
+    [InlineData("https://example.com/a!B4", null, null)]
+    public void PlacesAreFoundHoweverTheyAreWritten(string target, string? worksheet, string? cell)
+    {
+        var from = new SheetModel(10, 10);
+        var workbook = new WorkbookModel(from, "Sheet1");
+        foreach (string name in new[] { "Sheet2", "My sheet", "It's mine", "v1.2" })
+            workbook.Add(name, new SheetModel(10, 10));
+
+        bool isFound = CellLinks.TryFindPlace(target, from, out var sheet, out var position);
+        Assert.Equal(cell is not null, isFound);
+        if (isFound)
+            Assert.Equal((worksheet, cell), (workbook.Sheets.Single(s => s.Sheet == sheet).Name, position.ToAddress()));
+    }
+
+    [Theory]
+    [InlineData("www.example.com/a", "https://www.example.com/a")]
+    [InlineData("https://example.com/a b", "https://example.com/a b")]
+    [InlineData("mailto:someone@example.com", "mailto:someone@example.com")]
+    [InlineData("B2", "#B2")]
+    [InlineData("'My sheet'!B2", "#'My sheet'!B2")]
+    [InlineData("example.com", null)]
+    [InlineData("file:///C:/Windows/notepad.exe", null)]
+    [InlineData(@"C:\data\report.pdf", null)]
+    [InlineData("notepad", null)]
+    [InlineData("ftp://example.com/a", null)]
+    [InlineData("#Nowhere!A1", null)]
+    public void OnlyLinksThatFilesKeepAreAccepted(string typed, string? expected)
+    {
+        using var stage = new CellsStage();
+        stage.View.Workbook.Add("My sheet");
+        stage.Select("A2");
+        stage.Press("Ctrl+K");
+        stage.Type(typed);
+        stage.Press("Enter");
+
+        Assert.Equal(expected, stage.Sheet.GetCellHyperlink(1, 0)?.Target);
+        Assert.Equal(expected is null, stage.View.IsHyperlinkDialogVisible);
+        Assert.Equal(expected is null, stage.View.HyperlinkDialog.ErrorText.Contains("Files keep no other links"));
+        if (expected is null)
+            Assert.Equal(("Link address", typed), stage.Focus);
+    }
+
+    [Theory]
+    [InlineData(".xlsx")]
+    [InlineData(".ods")]
+    public void ALinkToAWorksheetWithASpaceWorksAfterReopening(string extension)
+    {
+        using var file = new TemporaryFile("book" + extension);
+        using var stage = new CellsStage();
+        stage.View.AddWorksheet();
+        stage.View.RenameWorksheet("My sheet");
+        stage.View.SelectWorksheet(0);
+        stage.Select("C5"); // empty, so the link brings its own text
+        stage.Press("Ctrl+K");
+        stage.Click(stage.Button("Link to worksheet My sheet"));
+        stage.Press("Enter");
+        Assert.Equal("My sheet!A1", stage.Sheet[4, 2]);
+        stage.View.Save(file.Path);
+
+        stage.View.Load(file.Path);
+        stage.Click(stage.CellPoint("C5"));
+        Assert.Equal("My sheet", stage.View.Workbook.SelectedSheet.Name);
+    }
+
+    [Theory]
+    [InlineData("file:///C:/Windows/notepad.exe")]
+    [InlineData("notepad")]
+    [InlineData("search-ms:query=x")]
+    [InlineData("#Nowhere!A1")]
+    public void OnlyWebAndMailAddressesLeaveTheApplication(string target)
+    {
+        using var stage = new CellsStage();
+        stage.Sheet.SetCellHyperlink(1, 0, target);
+        stage.Click(stage.CellPoint("A2"));
+        Assert.StartsWith($"Not opened: “{target}”", stage.View.StatusText);
+    }
 }

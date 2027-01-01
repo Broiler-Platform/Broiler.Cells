@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Broiler.Documents.Model;
 
 namespace Broiler.Cells.Core;
@@ -7,12 +8,19 @@ public sealed record FormulaIssue(CellPosition Cell, FormulaError Error, string 
 internal sealed record SheetCalculationResult(TableEvaluationResult Evaluation, IReadOnlyList<FormulaIssue> Issues);
 
 /// <summary>Bounded adapter to Documents' same-table dependency and formula engine.</summary>
-internal static class SheetCalculation
+internal static partial class SheetCalculation
 {
     internal const int MaximumFormulaCells = int.MaxValue;
     internal const int MaximumFormulaLength = 1024;
     internal const int MaximumDependencyDepth = 128;
     internal const long MaximumTotalDependencies = 5_000_000;
+
+    // Some programs write the constants TRUE and FALSE as functions, which the engine does not know. ODS files always do.
+    [GeneratedRegex("""("[^"]*"|'[^']*')|\b(TRUE|FALSE)\s*\(\s*\)""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex LogicalFunction();
+
+    private static string ReplaceLogicalFunctions(string formula) =>
+        LogicalFunction().Replace(formula, match => match.Groups[1].Success ? match.Value : match.Groups[2].Value.ToUpperInvariant());
 
     internal static SheetCalculationResult Evaluate(SheetModel sheet, Func<int, int, CellContent> read)
     {
@@ -106,7 +114,7 @@ internal static class SheetCalculation
             }
 
             cellList.Add(new TableCell(0, 0, address.Column,
-                formula: refused.Contains(address) ? null : input.Formula,
+                formula: refused.Contains(address) || input.Formula is null ? null : ReplaceLogicalFunctions(input.Formula),
                 numberFormat: input.NumberFormat,
                 value: refused.Contains(address) ? CellValue.FromError(FormulaError.Num) : input.Value));
         }

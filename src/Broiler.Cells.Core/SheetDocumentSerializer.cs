@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -161,6 +162,22 @@ public static class SheetDocumentSerializer
         return sheet;
     }
 
+    private static readonly ConcurrentDictionary<string, bool> _odsNumberFormats = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Whether ODS files can hold a number format. Their writer refuses a workbook with any other format, so it is asked
+    /// with a single cell.
+    /// </summary>
+    internal static bool IsOdsNumberFormat(string format) => _odsNumberFormats.GetOrAdd(format, static format =>
+    {
+        var sheet = new SheetModel(1, 1);
+        sheet.SetInput(0, 0, "1", CellEntryMode.Number);
+        sheet.SetNumberFormat(0, 0, format);
+        return !Codec(".ods").Write(ToSpreadsheetWorkbook(sheet).ToRichTextDocument(), new MemoryStream()).Diagnostics.Any(IsRefusedFormat);
+    });
+
+    private static bool IsRefusedFormat(DocumentDiagnostic diagnostic) => diagnostic.Code == "ods.number-format";
+
     public static SpreadsheetWorkbook ToSpreadsheetWorkbook(SheetModel sheet)
     {
         var editing = sheet.Workbook ?? new WorkbookModel(sheet);
@@ -187,7 +204,9 @@ public static class SheetDocumentSerializer
                     var address = new CellAddress(row, col);
                     SpreadsheetCell? old = null;
                     originalCells?.TryGetValue(address, out old);
-                    string text = grid[row, col];
+                    bool isEdited = grid.HasEditedContent(row, col);
+                    string shown = grid[row, col], text = CellText.ForFile(shown);
+                    var link = (isEdited ? grid.GetCellHyperlink(row, col) : old?.Hyperlink) is { } target ? CellLinks.ForFile(target, grid) : null;
                     int colSpan = 1;
                     int rowSpan = 1;
                     if (grid.TryGetMerge(row, col, out int r0, out int c0, out int cs, out int rs))
@@ -203,35 +222,21 @@ public static class SheetDocumentSerializer
                     {
                         cells.Add(new SpreadsheetCell(address, CellValue.Empty, cachedText: string.Empty, columnSpan: 1, rowSpan: 1));
                     }
-                    else if (grid.HasEditedContent(row, col))
-                    {
-                        var content = grid.GetContent(row, col);
-                        cells.Add(new SpreadsheetCell(address, content.Value, formula: content.Formula,
-                            numberFormat: content.NumberFormat, cachedText: content.Value.IsEmpty && content.Formula is not null ? string.Empty : text,
-                            columnSpan: colSpan,
-                            rowSpan: rowSpan,
-                            shading: content.Shading)
-                        {
-                            Font = content.Font,
-                            Borders = content.Borders,
-                            Alignment = content.Alignment,
-                            VerticalAlignment = content.VerticalAlignment,
-                            WrapText = content.WrapText,
-                            Note = content.Note,
-                            Hyperlink = content.Hyperlink,
-                        });
-                    }
-                    else if (old is not null && old.ColumnSpan == colSpan && old.RowSpan == rowSpan)
+                    else if (!isEdited && old is not null && old.ColumnSpan == colSpan && old.RowSpan == rowSpan && old.Hyperlink == link && text == shown)
                     {
                         cells.Add(old);
                     }
                     else
                     {
+                        // An edited cell says what it holds. Of others, only the text may be known.
                         var content = grid.GetContent(row, col);
-                        cells.Add(new SpreadsheetCell(address, content.Value.IsEmpty && text.Length > 0 ? CellValue.FromText(text) : content.Value,
-                            formula: content.Formula,
-                            numberFormat: content.NumberFormat,
-                            cachedText: text,
+                        var value = content.Value;
+                        if (value.IsText && value.Text is { } stored)
+                            value = CellValue.FromText(CellText.ForFile(stored));
+                        else if (!isEdited && value.IsEmpty && text.Length > 0)
+                            value = CellValue.FromText(text);
+                        cells.Add(new SpreadsheetCell(address, value, formula: content.Formula, numberFormat: content.NumberFormat,
+                            cachedText: isEdited && content.Value.IsEmpty && content.Formula is not null ? string.Empty : text,
                             columnSpan: colSpan,
                             rowSpan: rowSpan,
                             shading: content.Shading)
@@ -241,8 +246,8 @@ public static class SheetDocumentSerializer
                             Alignment = content.Alignment,
                             VerticalAlignment = content.VerticalAlignment,
                             WrapText = content.WrapText,
-                            Note = content.Note,
-                            Hyperlink = content.Hyperlink,
+                            Note = content.Note is { } note ? note with { Text = CellText.ForFile(note.Text) } : null,
+                            Hyperlink = link,
                         });
                     }
                 }
@@ -250,9 +255,18 @@ public static class SheetDocumentSerializer
                 originalRows?.TryGetValue(row, out oldRow);
                 // The row below a collapsed group carries the mark too. It is only still true while a group is collapsed.
                 bool isCollapsed = grid.IsRowInCollapsedGroup(row) || (hasCollapsedRows && (oldRow?.Collapsed ?? false));
-                resultRows.Add(new SpreadsheetRow(row, cells, grid.GetRowHeight(row), grid.IsRowHidden(row), grid.GetRowOutlineLevel(row), isCollapsed));
+
+                // A hidden or grouped row is written with a height, and XLS files have a lower default than Cells.
+                bool needsHeight = grid.IsRowHidden(row) || grid.GetRowOutlineLevel(row) > 0 || isCollapsed;
+                double? height = grid.GetRowHeight(row) ?? (needsHeight ? SheetModel.DefaultRowHeight : null);
+                resultRows.Add(new SpreadsheetRow(row, cells, height, grid.IsRowHidden(row), grid.GetRowOutlineLevel(row), isCollapsed));
             }
             var colWidths = grid.GetExplicitColumnWidths();
+
+            // The same goes for columns. As soon as one has a width, the others need theirs too, or they would get the narrower
+            // default of the file format.
+            if (colWidths is null && (grid.HiddenColumns.Count > 0 || grid.MaxColumnOutlineLevel > 0))
+                colWidths = [.. Enumerable.Repeat(SheetModel.DefaultColumnWidth, columns)];
             var resultColumns = new List<SpreadsheetColumn>();
             var originalCols = source?.Columns?.ToDictionary(c => c.ColumnIndex);
             for (int col = 0; col < columns; col++)
@@ -264,7 +278,7 @@ public static class SheetDocumentSerializer
                 bool isColCollapsed = grid.IsColumnInCollapsedGroup(col) || (hasCollapsedColumns && (oldCol?.Collapsed ?? false));
                 double? w = (col < colWidths?.Count) ? colWidths[col] : oldCol?.Width;
 
-                if (colOutline > 0 || isColHidden || isColCollapsed || oldCol != null)
+                if (colWidths is not null || oldCol != null)
                 {
                     resultColumns.Add(new SpreadsheetColumn(col, w, isColHidden, colOutline, isColCollapsed));
                 }
@@ -349,8 +363,8 @@ public static class SheetDocumentSerializer
                     (omitted.Length > 0 ? $"XLS cannot hold {omitted}. " : string.Empty) +
                     string.Join("; ", written.Diagnostics.Select(d => d.Code + ": " + d.Message)));
             }
-            if (written.Diagnostics.Any(d => d.Code == "ods.number-format"))
-                throw new NotSupportedException("ODS export does not support number format: " + string.Join("; ", written.Diagnostics.Where(d => d.Code == "ods.number-format").Select(d => d.Message)));
+            if (written.Diagnostics.Any(IsRefusedFormat))
+                throw new NotSupportedException("ODS export does not support number format: " + string.Join("; ", written.Diagnostics.Where(IsRefusedFormat).Select(d => d.Message)));
             throw new InvalidDataException("Workbook export was incomplete: " + string.Join("; ", written.Diagnostics.Select(d => d.Message)));
         }
         if (xlsOutput is not null)

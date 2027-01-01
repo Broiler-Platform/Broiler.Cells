@@ -388,8 +388,13 @@ public partial class CellsView
 
     private void ApplyHyperlink(int row, int column, string target, string? tooltip, string? displayText) => ChangeSheet("Link", sheet =>
     {
+        // A link needs something to click on, so an empty cell shows the address. Places are easier to read without marks.
+        string current = sheet[row, column];
+        if (string.IsNullOrEmpty(displayText))
+            displayText = current.Length > 0 ? current : CellLinks.IsAddress(target) ? target : target.Replace("#", "").Replace("'", "");
+
         // The text and the link are one edit. Replacing the text must not turn a number or formula that stays as it is.
-        if (!string.IsNullOrEmpty(displayText) && displayText != sheet[row, column])
+        if (displayText != current)
             _cellControl.SetCellValue(row, column, displayText);
         sheet.SetCellHyperlink(row, column, new CellHyperlink(target, tooltip));
     });

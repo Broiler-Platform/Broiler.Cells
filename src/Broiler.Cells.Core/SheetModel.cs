@@ -1299,18 +1299,24 @@ public sealed partial class SheetModel
         string raw = original.Value.Format();
         string text = original.CachedText ?? raw;
 
-        // XLSX stores the bare number next to its format. Show it the way it will look once it is edited.
-        return original.NumberFormat is { } format && original.Value.IsNumber && text == raw
+        // XLSX files store the bare number next to its format, and their reader turns days into ISO dates. Show both the way
+        // they will look once the cell is edited.
+        return original.NumberFormat is { } format && original.Value.IsNumber && (text == raw || IsIsoDate(text))
             ? CellNumberFormatter.Format(original.Value, format, System.Globalization.CultureInfo.InvariantCulture).Text
             : text;
     }
 
+    private static bool IsIsoDate(string text) => DateOnly.TryParseExact(text, "yyyy-MM-dd",
+        System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _);
+
     private CellContent? GetImportedContent(CellPosition position)
     {
-        var original = ImportedWorksheet?[position.Row, position.Column];
-        return original is null ? null : new CellContent(
+        if (ImportedWorksheet?[position.Row, position.Column] is not { } original)
+            return null;
+
+        return new CellContent(
             original.Value,
-            original.Formula ?? original.Value.Format(),
+            original.Formula ?? CellContent.ToInput(original.Value, original.NumberFormat),
             original.Formula,
             original.NumberFormat,
             original.Formula is null ? null : original.CachedText,
@@ -1374,6 +1380,7 @@ public sealed partial class SheetModel
     public void SetInput(int row, int column, string input, CellEntryMode mode = CellEntryMode.Auto, bool force = false)
     {
         ArgumentNullException.ThrowIfNull(input);
+        input = CellText.UnifyLineBreaks(input);
         var before = GetStoredContent(row, column);
         if (!force && mode == CellEntryMode.Auto && input == before.Input) return;
 

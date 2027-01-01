@@ -61,13 +61,26 @@ the worksheets and content that would be left out:
   number formats, styles, notes, links, merged cells or rules, Cells offers to save the
   workbook as XLSX, to export the worksheet, or to cancel. A new workbook with such
   content is proposed as XLSX from the start.
-- **ODS** holds everything except the conditions of custom and time validations. Sizes
-  of rows and columns after the last used cell are not kept either, which the message
-  after saving mentions.
-- **XLS** is only written when it can hold the whole workbook.
+- **ODS** refuses number formats with several parts, times or exponents, such as the
+  Currency, Time and Scientific presets. Cells then offers XLSX instead. It also asks
+  before saving custom validations and those with "greater than or equal to" or "less
+  than or equal to", because their conditions would change. The message after saving
+  mentions smaller losses: font and alignment of empty cells, transparency of colors,
+  sizes and hidden rows after the last entry, and whether a filter shows blank cells.
+- **XLS** is only written when it can hold the whole workbook. It has no notes, links,
+  merged cells, panes, filters, validations or conditional formats, and only simple
+  formulas and the colors of its palette.
 - **XLSX** holds everything that Cells can create. Border widths become the nearest
   preset.
 - **HTML, Markdown and PDF** are always exports.
+
+Links lead to a web address, a mail address or a place in the workbook such as
+`'My sheet'!B2`. Files keep no other links, so Cells does not accept any. Invisible
+control characters in a text are left out of XLSX and ODS files, and line breaks copied
+from Word become normal ones.
+
+`FileRoundTripTests` saves and reopens everything that the interface can create in every
+format. It fails when something gets lost without being named here.
 
 New, Open, Close, Exit and the window's close button ask about unsaved changes. Text
 that is still being typed is entered first. An export, a canceled dialog or a failed

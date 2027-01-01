@@ -43,6 +43,42 @@ public sealed class SaveSafetyTests
     }
 
     [Fact]
+    public void AFormatThatRefusesTheWorkbookIsNotOffered()
+    {
+        using var file = new TemporaryFile("book.ods");
+        using var stage = new CellsStage();
+        stage.View.Save(file.Path);
+        stage.Select("B2:B3");
+        stage.Pick(stage.View.NumberFormatList.Element, "Currency");
+
+        stage.Press("Ctrl+S");
+        Assert.Equal(["Save workbook as XLSX…", "Cancel"], stage.Answers);
+        Assert.Contains("2 number formats that ODS files do not have", stage.QuestionText);
+        stage.Answer("Save workbook as XLSX…");
+        stage.ChooseFile(file.Sibling("book.xlsx"));
+        Assert.False(stage.View.IsModified);
+        Assert.Equal("$12.00", SheetDocumentSerializer.Load(file.Sibling("book.xlsx"))[1, 1]);
+    }
+
+    /// <summary>Word copies a break within a paragraph as a vertical tab, which kept the whole workbook from being saved.</summary>
+    [Theory]
+    [InlineData(".xlsx")]
+    [InlineData(".ods")]
+    public void TextWithControlCharactersCanBeSaved(string extension)
+    {
+        using var file = new TemporaryFile("copy" + extension);
+        using var csv = new TemporaryFile("import.csv", "from a file\u0001,b\r\n");
+        using var stage = new CellsStage();
+        stage.View.Load(csv.Path);
+        stage.Select("A2");
+        stage.Clipboard = "first\vsecond";
+        stage.Press("Ctrl+V");
+        Assert.Equal("first\nsecond", stage.Sheet[1, 0] + stage.Sheet[2, 0]);
+        Assert.Equal(SaveOutcome.Saved, stage.View.Save(file.Path));
+        Assert.Equal("from a file", SheetDocumentSerializer.Load(file.Path)[0, 0]);
+    }
+
+    [Fact]
     public void TheOfferedWorkbookFormatKeepsBothWorksheets()
     {
         using var file = new TemporaryFile("stock.csv", Csv);

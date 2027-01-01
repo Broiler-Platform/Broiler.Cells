@@ -244,4 +244,17 @@ public sealed class FormulaIntegrationTests
         workbook.History.Undo();
         Assert.Equal(["10", "12"], [first[0, 0], first[1, 0]]);
     }
+
+    [Fact]
+    public void LogicalConstantsMayBeWrittenAsFunctions()
+    {
+        // ODS files always store them this way.
+        var sheet = new SheetModel(5, 5);
+        sheet.SetInput(0, 0, "1");
+        sheet.SetInput(0, 1, "=IF(A1=1,TRUE(),false( ))", CellEntryMode.Formula);
+        sheet.SetInput(0, 2, "=IF(FALSE(),\"x\",\"TRUE()\")", CellEntryMode.Formula);
+        Assert.Equal(["TRUE", "TRUE()"], [sheet[0, 1], sheet[0, 2]]);
+        Assert.Equal("=IF(A1=1,TRUE(),false( ))", sheet.GetEditText(0, 1));
+        Assert.Empty(sheet.FormulaIssues);
+    }
 }

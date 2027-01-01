@@ -29,6 +29,20 @@ public sealed record CellContent(
 
     public BColor? FormattedColor => (Formula is null || !Value.IsEmpty) ? CellNumberFormatter.Format(Value, NumberFormat, CultureInfo.InvariantCulture).Color : null;
 
+    /// <summary>The text that enters a value again. A day is edited as a date and not as the number behind it.</summary>
+    internal static string ToInput(CellValue value, string? format)
+    {
+        if (value.IsNumber && CellFormatUtility.IsDate(format))
+        {
+            var date = CellDateSerial.FromSerial(value.Number);
+            string text = date.ToString(date.TimeOfDay == TimeSpan.Zero ? "yyyy-MM-dd" : "yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture);
+            if (Parse(text, CellEntryMode.Date, format).Value == value)
+                return text;
+        }
+
+        return value.Format();
+    }
+
     internal static CellContent Parse(string input, CellEntryMode mode, string? format)
     {
         if (input.Length == 0) return new(CellValue.Empty, input, NumberFormat: format);
@@ -45,7 +59,7 @@ public sealed record CellContent(
             return new(CellValue.FromError(error), input, NumberFormat: format);
         if ((mode is CellEntryMode.Auto or CellEntryMode.Date) && DateTime.TryParseExact(input,
             new[] { "yyyy-MM-dd", "yyyy-MM-ddTHH:mm:ss" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
-            return new(CellValue.FromNumber(CellDateSerial.ToSerial(date)), input, NumberFormat: format is not null && (format.Contains('y') || format.Contains('d')) ? format : input.Contains('T') ? "yyyy-mm-dd hh:mm:ss" : "yyyy-mm-dd");
+            return new(CellValue.FromNumber(CellDateSerial.ToSerial(date)), input, NumberFormat: CellFormatUtility.IsDate(format) ? format : input.Contains('T') ? "yyyy-mm-dd hh:mm:ss" : "yyyy-mm-dd");
         bool leadingZero = input.Length > 1 && input[0] == '0' && char.IsDigit(input[1]);
         if ((mode == CellEntryMode.Number || (mode == CellEntryMode.Auto && !leadingZero))
             && double.TryParse(input, NumberStyles.Float, CultureInfo.InvariantCulture, out double number) && double.IsFinite(number))

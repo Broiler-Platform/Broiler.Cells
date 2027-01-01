@@ -54,7 +54,7 @@ public sealed class FormatOmissionsTests
             "Sheet2: 1 data validation rule",
             "Sheet2: 1 conditional format"], Lost(sheet, "export.csv"));
         Assert.Empty(FormatOmissions.Find(sheet, "export.xlsx"));
-        Assert.Empty(FormatOmissions.Find(sheet, "export.ods"));
+        Assert.Empty(Lost(sheet, "export.ods"));
     }
 
     [Theory]

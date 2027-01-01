@@ -1,5 +1,6 @@
 using Broiler.Documents.Model;
 using Broiler.Documents.Model.Spreadsheets;
+using Broiler.Graphics.Color;
 
 namespace Broiler.Cells.Core;
 
@@ -10,7 +11,8 @@ namespace Broiler.Cells.Core;
 /// Whether it only concerns how the worksheet is shown, such as a column width. Nobody loses work with it, so it is
 /// mentioned but does not stop a save.
 /// </param>
-public sealed record FormatOmission(string Worksheet, string Content, bool IsLayout = false);
+/// <param name="StopsExport">Whether the writer of this format refuses the whole workbook because of it.</param>
+public sealed record FormatOmission(string Worksheet, string Content, bool IsLayout = false, bool StopsExport = false);
 
 /// <summary>
 /// Tells, before anything is written, what a file format cannot hold. The limits are those measured by saving and
@@ -58,11 +60,7 @@ public static class FormatOmissions
 
             case ".ods":
                 foreach (var (name, sheet) in Worksheets(activeSheet))
-                {
-                    if (sheet.DataValidations.Any(v => v.Type is DataValidationType.Custom or DataValidationType.Time))
-                        omissions.Add(new FormatOmission(name, "the conditions of custom and time validations"));
-                }
-
+                    AddOdsOmissions(omissions, name, sheet);
                 break;
         }
 
@@ -77,6 +75,7 @@ public static class FormatOmissions
     private static void AddTextOmissions(List<FormatOmission> omissions, string name, SheetModel sheet)
     {
         int formulas = 0, numberFormats = 0, styles = 0, notes = 0, links = 0;
+        var usualFace = FindUsualFace(sheet);
         foreach (var position in sheet.PopulatedPositions)
         {
             var content = sheet.GetContent(position.Row, position.Column);
@@ -86,16 +85,14 @@ public static class FormatOmissions
             else if (content.Value.IsNumber && text != content.Input && text != content.Value.Format())
                 numberFormats++;
 
-            if (content.Font != default || content.Shading.A > 0 || content.Borders != default
-                || content.Alignment != TextAlignment.Left || content.VerticalAlignment is not (CellVerticalAlignment.Center or CellVerticalAlignment.Top)
-                || (content.WrapText && !text.Contains('\n')))
+            if (IsTextStyled(content, usualFace) || content.Shading.A > 0 || content.Borders.IsVisible || (content.WrapText && !text.Contains('\n')))
                 styles++;
             if (content.Note is not null) notes++;
             if (content.Hyperlink is not null) links++;
         }
 
-        AddCount(formulas, "formula", "(only results are written)");
-        AddCount(numberFormats, "formatted number", "(only the displayed text is written)");
+        AddCount(formulas, "formula", " (only results are written)");
+        AddCount(numberFormats, "formatted number", " (only the displayed text is written)");
         AddCount(styles, "styled cell");
         AddCount(notes, "note");
         AddCount(links, "link");
@@ -105,6 +102,10 @@ public static class FormatOmissions
 
         if (sheet.GetExplicitColumnWidths() is not null || Enumerable.Range(0, sheet.RowCount).Any(r => sheet.GetRowHeight(r) is not null))
             AddLayout("column widths and row heights");
+        if (sheet.HiddenRows.Count > 0 || sheet.HiddenColumns.Count > 0)
+            AddLayout("which rows and columns are hidden");
+        if (!sheet.ShowGridlines)
+            AddLayout("hidden gridlines");
         if (sheet.AutoFilter is not null)
             AddLayout("the filter");
         if (sheet.MaxRowOutlineLevel > 0 || sheet.MaxColumnOutlineLevel > 0)
@@ -112,14 +113,71 @@ public static class FormatOmissions
         if (sheet.FrozenRows > 0 || sheet.FrozenColumns > 0 || sheet.HasSplit)
             AddLayout("frozen or split panes");
 
-        void AddCount(int count, string singular, string? detail = null)
+        void AddCount(int count, string singular, string detail = "")
         {
             if (count > 0)
-                omissions.Add(new FormatOmission(name, $"{count} {singular}{(count == 1 ? "" : "s")}{(detail is null ? "" : " " + detail)}"));
+                omissions.Add(new FormatOmission(name, Count(count, singular) + detail));
         }
 
         void AddLayout(string content) => omissions.Add(new FormatOmission(name, content, IsLayout: true));
     }
+
+    private static string Count(int count, string singular) => $"{count} {singular}{(count == 1 ? "" : "s")}";
+
+    private static void AddOdsOmissions(List<FormatOmission> omissions, string name, SheetModel sheet)
+    {
+        var cells = sheet.PopulatedPositions.Select(p => (Position: p, Content: sheet.GetContent(p.Row, p.Column))).ToArray();
+        int refused = cells.Count(c => c.Content.NumberFormat is { } format && !SheetDocumentSerializer.IsOdsNumberFormat(format));
+        if (refused > 0)
+            omissions.Add(new FormatOmission(name, Count(refused, "number format") + " that ODS files do not have", StopsExport: true));
+
+        // Custom and time conditions are dropped, and "at least" and "at most" are read back as "equal to".
+        int changed = sheet.DataValidations.Count(v => v.Type is DataValidationType.Custom or DataValidationType.Time
+            || (v.Type is not (DataValidationType.List or DataValidationType.None)
+                && v.Operator is DataValidationOperator.GreaterThanOrEqual or DataValidationOperator.LessThanOrEqual));
+        if (changed > 0)
+            omissions.Add(new FormatOmission(name, Count(changed, "data validation rule") + (changed == 1 ? " (its condition would change)" : " (their conditions would change)")));
+
+        var (empty, filled) = (cells.Where(c => sheet[c.Position].Length == 0), cells.Where(c => sheet[c.Position].Length > 0));
+        int links = empty.Count(c => c.Content.Hyperlink is not null);
+        if (links > 0)
+            omissions.Add(new FormatOmission(name, Count(links, "link") + " without text"));
+        var usualFace = FindUsualFace(sheet);
+        if (empty.Any(c => c.Content.Hyperlink is null && IsTextStyled(c.Content, usualFace)))
+            AddLayout("font and alignment of empty cells");
+        if (cells.Any(c => IsTransparent(c.Content.Shading) || (c.Content.Font.Foreground is { } color && IsTransparent(color))))
+            AddLayout("transparency of colors");
+
+        int lastRow = filled.Select(c => c.Position.Row).DefaultIfEmpty(-1).Max(), lastColumn = filled.Select(c => c.Position.Column).DefaultIfEmpty(-1).Max();
+        if (Enumerable.Range(lastRow + 1, sheet.RowCount - lastRow - 1).Any(r => sheet.IsRowHidden(r) || sheet.GetRowHeight(r) is not null)
+            || Enumerable.Range(lastColumn + 1, sheet.ColumnCount - lastColumn - 1).Any(c => sheet.GetColumnWidth(c) is not null))
+            AddLayout("sizes and hidden rows after the last entry");
+        if (sheet.AutoFilter?.Columns?.Any(c => !c.IncludeBlanks) == true)
+            AddLayout("whether the filter shows blank cells");
+
+        void AddLayout(string content) => omissions.Add(new FormatOmission(name, content, IsLayout: true));
+    }
+
+    private static bool IsTransparent(BColor color) => color.A is > 0 and < 255;
+
+    /// <summary>
+    /// Whether someone chose how the text looks. Opened cells name a font, a color and the alignment of their kind of value
+    /// even when nobody did.
+    /// </summary>
+    private static bool IsTextStyled(CellContent content, (string? Family, float? Size, BColor Color) usualFace)
+    {
+        var (font, face, value) = (content.Font, FaceOf(content.Font), content.Value);
+        var natural = value.IsEmpty || value.IsText ? TextAlignment.Left : value.IsNumber ? TextAlignment.Right : TextAlignment.Center;
+        return font.Bold || font.Italic || font.Underline || font.Strikethrough || (face != default && face != usualFace)
+            || (content.Alignment != TextAlignment.Left && content.Alignment != natural)
+            || content.VerticalAlignment is not (CellVerticalAlignment.Center or CellVerticalAlignment.Top);
+    }
+
+    private static (string? Family, float? Size, BColor Color) FaceOf(InlineStyle font) =>
+        (font.FontFamily, font.FontSize, font.Foreground is { A: > 0 } color ? color : default);
+
+    private static (string? Family, float? Size, BColor Color) FindUsualFace(SheetModel sheet) =>
+        sheet.ImportedWorksheet?.Rows.SelectMany(r => r.Cells).GroupBy(c => FaceOf(c.Font)).MaxBy(g => g.Count())?.Key ?? default;
 
     // The XLS writer refuses the whole export when it meets one of these, so the list says why rather than what is lost.
     private static void AddXlsOmissions(List<FormatOmission> omissions, string name, SheetModel sheet)
@@ -132,7 +190,7 @@ public static class FormatOmissions
         if (sheet.PopulatedPositions.Any(p => sheet.HasCellNote(p.Row, p.Column) || sheet.HasCellHyperlink(p.Row, p.Column)))
             Add("notes or links");
 
-        void Add(string content) => omissions.Add(new FormatOmission(name, content));
+        void Add(string content) => omissions.Add(new FormatOmission(name, content, StopsExport: true));
     }
 
     private static IEnumerable<(string Name, SheetModel Sheet)> Worksheets(SheetModel sheet) =>

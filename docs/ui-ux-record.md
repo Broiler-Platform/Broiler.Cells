@@ -9,7 +9,7 @@ This record belongs to the [UI/UX roadmap](ui-ux-roadmap.md). It says what was c
 | | |
 |---|---|
 | Baseline | `12735e5`, built in Release: no warnings, 393 tests, all passed |
-| Candidate | The branch that contains this file: no warnings, 981 tests, all passed |
+| Candidate | The branch that contains this file: no warnings, 1029 tests, all passed |
 | System | Ubuntu 24.04 container, .NET SDK 10.0.116, no Windows desktop |
 | Interface | The complete shared application, laid out and painted by the toolkit's software renderer at 1000 × 400 and eight other sizes, down to 667 × 267, which is the launch size at 150% scaling |
 | Input | Keys and clicks through the adapter that the Windows host uses. A key arrives by number, is followed by its character, and is released |
@@ -21,7 +21,7 @@ The pictures show the same steps before and after, at 1000 × 400 and 100% scali
 
 `CellsStage` in the test project is the tool behind all of this. It starts the whole application without a native window, so each check below can be repeated with `dotnet test Broiler.Cells.Tests.slnx -c Release`.
 
-To make sure that the tests notice the original problems, seven of them were put back on purpose, one at a time. Each time the tests failed: painting a panel over its controls, panels that ignore the window height, editors that outlive their worksheet, a menu that takes the focus back, a search without the worksheet, late edits that count as saved, and a partial CSV that counts as saved.
+To make sure that the tests notice the original problems, each of the 13 findings was put back on purpose, one at a time. The tests failed every time.
 
 ## Findings
 
@@ -50,6 +50,7 @@ Two existing tests expected the faulty behavior and were changed: `SheetModel_Da
 - **Panels are modeless** — The sheet stays usable next to them. One editor is open at a time, and Find stays open beside it because it is used for moving around. Questions, the file dialog, printing and the appearance dialog are modal.
 - **Undo while typing** — The text box has its own undo. Ctrl+Z reaches the workbook when nothing is being typed and no other text field has the focus.
 - **Focus** — F6 and Shift+F6 move between menu, toolbar, formula bar, formats, sheet, tabs, footer and an open panel. Tab moves through cells in the sheet and through controls elsewhere. The toolbar is one stop, and the arrow keys move along it. Escape returns to the sheet.
+- **Links** — Only web addresses, mail addresses and places in the workbook are accepted, because no format keeps others. Nothing else leaves the application either.
 - **New workbooks** — File > New keeps its blank 10 × 10 sheet. Added worksheets have 100 × 100 cells, as before.
 
 ## Measurements
@@ -94,15 +95,17 @@ A thousand single edits take 0.7 MB. The limit is 100 operations or 200,000 reme
 
 ## Formats
 
-Measured by writing and reading everything the interface can create:
+`FileRoundTripTests` saves and reopens about 160 things that the interface can create, in every format. What does not come back has to be named before saving.
 
-| Format | What is left out |
-|---|---|
-| XLSX | Exact border widths, which become the nearest preset. The text of an imported *does not contain* rule |
-| ODS | The conditions of custom and time validations, and sizes of rows and columns after the last used cell |
-| XLS | Nothing. The writer refuses a workbook that it cannot hold, so only XLSX is offered instead |
-| CSV, TSV | Everything except the text of one worksheet |
-| HTML, Markdown, PDF | These are exports. They never count as saved |
+| Format | What is left out | What Cells does |
+|---|---|---|
+| XLSX | Exact border widths, which become the nearest preset | Nothing to decide |
+| ODS | Number formats with several parts, times or exponents, such as Currency, Time and Scientific | The writer refuses them, so XLSX is offered |
+| ODS | The conditions of custom validations, and of those with *at least* or *at most* | Asks first |
+| ODS | Font and alignment of empty cells, transparency, sizes after the last entry, the blank choice of a filter | Mentions it after saving |
+| XLS | Notes, links, merged cells, panes, filters, rules, most formulas and free colors | The writer refuses the workbook, so XLSX is offered |
+| CSV, TSV | Everything except the text of one worksheet | Asks first. Layout is mentioned after saving |
+| HTML, Markdown, PDF | | These are exports and never count as saved |
 
 ## Limits of the toolkit
 
@@ -117,6 +120,7 @@ These come from Broiler packages. Cells works around them or lives with them. Ea
 | `Broiler.UI.ComboBox.Standard` | The list does not scroll and reports no value to UI Automation | Lines get lower in small windows, the choice is part of the name, and Sort lists at most 24 columns |
 | `Broiler.UI.Edit.Standard` | Reports Enter without Shift | Find notes whether Shift is down |
 | `Broiler.UI.FileDialog.Standard` | Replaces files without asking, and drops the folder of a typed path | Cells asks before replacing. The folder has to be chosen in the dialog |
+| `Broiler.Documents.Ods` | Refuses many number formats, and reads *at least* and *at most* in a validation as *equal to* | `FormatOmissions` names both before saving |
 | `Broiler.Hosting.Linux`, `Broiler.Hosting.Android` | Keys keep the number of their system | `CellsApp` gives them the number that the controls expect |
 | `Broiler.UI.Standard` | Tab is left to the application | `CellsKeys` and `MoveFocusInDialog` |
 
@@ -127,7 +131,10 @@ Fixed:
 - The formula bar wrote its old text back over cells that a sort or Replace All had just changed.
 - In opened workbooks, cleared cells came back on save. So did removed notes and links, wrapped text, and hidden or grouped rows.
 - Sorting turned numbers into text and left links behind. Replace All could destroy formulas.
-- Column widths and row heights were shared between worksheets and not saved.
+- Column widths and row heights were shared between worksheets and not saved. After hiding or grouping a column, the others came back narrower.
+- XLSX files lost links to places without a worksheet name, and all workbook files lost links to worksheets with a space in their name.
+- One invisible control character, as in text copied from Word, kept a workbook from being saved as XLSX or ODS.
+- Opened dates ignored their format, and the formula bar showed the number behind them. `TRUE` and `FALSE` in formulas became errors in ODS files.
 - Ctrl with B, C, I, M, N, O, P, S, U, V, W or X did nothing on Windows, where keys arrive by number. Shift+F2 and Shift+Alt with an arrow key never reached their commands while the sheet had the focus. F9 was announced but missing.
 - On Linux the equals sign counted as Enter, so `=IF(A1=1,2,3)` ended too early. On Android the letter R on a hardware keyboard counted as Delete.
 - In the browser, cutting a range cleared all its cells but kept only one on the clipboard. Cut and paste in a text field went to the cells.

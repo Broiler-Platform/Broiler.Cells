@@ -309,29 +309,7 @@ public sealed class CellControl : UiElement, IStandardThemedControl
     public bool TryResolve(CellHyperlink hyperlink, out SheetModel sheet, out CellPosition cell)
     {
         ArgumentNullException.ThrowIfNull(hyperlink);
-        sheet = Sheet;
-        cell = new CellPosition(0, 0);
-        string raw = hyperlink.Target.Trim().TrimStart('#').Trim();
-        if (!hyperlink.IsInternal || raw.Length == 0)
-            return false;
-
-        string sheetName = string.Empty, reference = raw;
-        int separator = raw.IndexOf('!');
-        if (separator < 0 && raw.Contains('.') && !CellAddress.TryParse(raw, out _))
-            separator = raw.LastIndexOf('.'); // The notation of OpenDocument files.
-        if (separator >= 0)
-            (sheetName, reference) = (raw[..separator].Trim().Trim('\''), raw[(separator + 1)..].Trim());
-
-        if (CellAddress.TryParse(reference, out var address))
-        {
-            cell = new CellPosition(address.Row, address.Column);
-            if (sheetName.Length == 0 || Sheet.Workbook is not { } workbook)
-                return true;
-            return workbook.TryGetSheet(sheetName, out sheet!);
-        }
-
-        // The name of a worksheet alone leads to its first cell.
-        return Sheet.Workbook is { } book && book.TryGetSheet(raw.Trim('\''), out sheet!);
+        return CellLinks.TryFindPlace(hyperlink.Target, Sheet, out sheet, out cell);
     }
 
     /// <summary>
