@@ -38,6 +38,7 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
     private readonly StandardWindow _rootWindow;
     private readonly StandardQueuedUiDispatcher _dispatcher;
     private WindowsInputBridge? _inputBridge;
+    private CellsWindowCloseGuard? _closeGuard;
     private WindowsAutomationBridge? _automation;
 
     // Direct2DWindow still exposes the graphics input events. Keep this adapter at the host boundary.
@@ -56,19 +57,7 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
     {
         _dispatcher = new StandardQueuedUiDispatcher(() => PostToUiThread(DrainDispatcher));
         _session = new StandardUiSessionBuilder().WithDispatcher(_dispatcher).Build(this);
-        _view = new CellsView(new SheetModel(initialValue: (row, column) => (row, column) switch
-        {
-            (0, 0) => "Item",
-            (0, 1) => "Quantity",
-            (1, 0) => "Paper",
-            (1, 1) => "12",
-            (2, 0) => "Pens",
-            (2, 1) => "4",
-            (4, 0) => "Long text stays inside this cell",
-            (9, 9) => "Last cell",
-            _ => string.Empty,
-        }));
-
+        _view = new CellsView(CellsSample.Create());
         _rootWindow = new StandardWindow
         {
             Chrome = UiWindowChrome.None,
@@ -88,6 +77,7 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
         _view.OwnerWindow = _rootWindow;
         _view.ViewportProvider = () => ClientSize;
 
+        // The close button and Alt+F4 arrive here too, through the close guard, after unsaved work was dealt with.
         _view.ExitRequested += (_, _) => Close();
         _view.TitleChanged += (_, newTitle) => SetTitle(newTitle);
 
@@ -200,10 +190,20 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
 
     protected override void OnCreated()
     {
+        _closeGuard = new CellsWindowCloseGuard(NativeHandle, RequestClose);
         _clipboard = new WindowsClipboard(NativeHandle);
         _inputBridge = new WindowsInputBridge(NativeHandle, RenderNativeHandle, _session,
             scaleProvider: () => DpiScale, invalidateAction: Invalidate);
         _automation = new WindowsAutomationBridge(RenderNativeHandle, _session, _rootWindow, () => DpiScale);
+    }
+
+    private void RequestClose()
+    {
+        _view.ExitApplication();
+
+        // The answer may have to come from the user, and the question is part of this window.
+        if (!IsDisposed && NativeHandle != IntPtr.Zero)
+            Invalidate();
     }
 
     protected override BRenderList? BuildRenderList(BSize clientSize)
@@ -262,7 +262,7 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
 
     private void Dispatch(UiInputEvent input)
     {
-        bool handled = _session.DispatchInput(input);
+        bool handled = _session.DispatchInput(input) || CellsView.MoveFocusInDialog(_session, input);
         bool changed = input.Kind == UiInputEventKind.PointerMove
             ? _tooltips.PointerMoved(input.Position)
             : _tooltips.Dismiss();
@@ -309,6 +309,7 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
             foreach (var window in Enumerable.Reverse(_dialogWindows.ToArray()))
                 window.Dispose();
             _dialogWindows.Clear();
+            _closeGuard?.Dispose();
             _automation?.Dispose();
             _inputBridge?.Dispose();
             _session.Dispose();

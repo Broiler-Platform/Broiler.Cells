@@ -215,7 +215,7 @@ internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindow
         if (_session is null || _session.IsDisposed)
             return;
 
-        if (_session.DispatchInput(input))
+        if (_session.DispatchInput(input) || (!_session.IsDisposed && CellsView.MoveFocusInDialog(_session, input)))
             InvalidateIfAlive();
     }
 

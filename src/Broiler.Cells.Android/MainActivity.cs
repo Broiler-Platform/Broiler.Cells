@@ -98,5 +98,12 @@ public sealed class MainActivity : Activity
         return base.DispatchKeyEvent(e);
     }
 
-    public override void OnBackPressed() => Finish();
+    // Back closes a dialog or panel first, and asks about unsaved work before it ends the activity.
+    public override void OnBackPressed()
+    {
+        if (_app is null)
+            Finish();
+        else
+            _app.GoBack();
+    }
 }
