@@ -26,6 +26,10 @@ namespace Broiler.Cells.Windows;
 
 internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiImageHost, IUiWindowHost, IUiClipboardHost
 {
+    // The smallest size in which every panel can be used. It has to be below the size at the start: Windows enforces it on
+    // the first resize and after minimizing.
+    private const int MinClientWidth = 640, MinClientHeight = 300;
+
     private nint _activeCursorHandle;
     private readonly List<CellsHostWindow> _dialogWindows = [];
     private WindowsClipboard? _clipboard;
@@ -306,7 +310,7 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
         base.OnNativeWindowMessage(hwnd, message, wParam, lParam);
         if (hwnd == NativeHandle)
         {
-            WindowsWindowSizing.OnMessage(hwnd, message, lParam, DpiScale);
+            WindowsWindowSizing.OnMessage(hwnd, message, lParam, DpiScale, MinClientWidth, MinClientHeight);
             _inputBridge?.OnTopLevelMessage(message, wParam, lParam);
         }
     }

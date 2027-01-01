@@ -14,7 +14,7 @@ namespace Broiler.Cells.Tests;
 /// </summary>
 internal sealed class NativeStage : IDisposable
 {
-    public const int CloseCommand = 0xF060, MinimizeCommand = 0xF020;
+    public const int CloseCommand = 0xF060, MinimizeCommand = 0xF020, RestoreCommand = 0xF120;
     private const uint KeyDown = 0x0100, KeyUp = 0x0101, AltIsDown = 0x0004, SystemCommand = 0x0112, Quit = 0x0012;
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
     private static readonly BlockingCollection<Action> Work = StartThread();

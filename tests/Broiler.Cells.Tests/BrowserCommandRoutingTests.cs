@@ -49,8 +49,8 @@ public class BrowserCommandRoutingTests
         width.Click();
         var style = Assert.Single(buttons, button => button.Text == "Dashed");
         style.Click();
-        Assert.Equal("2 (selected)", width.AccessibleName);
-        Assert.Equal("Dashed (selected)", style.AccessibleName);
+        Assert.Equal("Width 2 (selected)", width.AccessibleName);
+        Assert.Equal("Line style Dashed (selected)", style.AccessibleName);
         Assert.Single(buttons, button => button.Text == "Outer borders…").Click();
         chooser = Assert.IsType<StandardColorDialog>(app.Session.ModalElement);
         chooser.SelectedColor = BColor.Black;

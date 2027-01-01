@@ -518,8 +518,12 @@ public partial class CellsView
             else
                 chosen(path);
         };
+        DialogNames.Add(dialog);
         _ = dialog.ShowModal(owner);
+
+        // Typing replaces a suggested name and keeps its type.
         dialog.FileNameEdit.Focus();
+        dialog.FileNameEdit.SetSelection(0, Path.GetFileNameWithoutExtension(dialog.FileNameEdit.Text).Length);
         KeepDialogFocus(dialog);
     }
 

@@ -30,8 +30,8 @@ internal sealed class CellAppearanceDialog : UiElement
              Button("Automatic text", () => Apply("text", default)),
              Button("No fill", () => Apply("fill", default))],
             [_borderHeading],
-            [new StandardLabel { Text = "Width" }, .. Choices(new[] { 1, 2, 3 }, _width, value => _width = value)],
-            [new StandardLabel { Text = "Line style" }, .. Choices(new[] { TableBorderStyle.Solid,
+            [new StandardLabel { Text = "Width" }, .. Choices("Width", new[] { 1, 2, 3 }, _width, value => _width = value)],
+            [new StandardLabel { Text = "Line style" }, .. Choices("Line style", new[] { TableBorderStyle.Solid,
                 TableBorderStyle.Dotted, TableBorderStyle.Dashed }, _style, value => _style = value)],
             [Button("Outer borders…", () => ChooseColor("Outer border color", "outer")),
              Button("Inner borders…", () => ChooseColor("Inner border color", "inner")),
@@ -92,6 +92,7 @@ internal sealed class CellAppearanceDialog : UiElement
             {
                 placement = StandardDialogPlacement.Center(viewport, preferred);
             }
+            DialogNames.Add(chooser);
             _ = chooser.ShowColorModal(chooserOwner, placement);
             CellsKeys.FocusFirst(chooser);
         }
@@ -118,7 +119,7 @@ internal sealed class CellAppearanceDialog : UiElement
         return button;
     }
 
-    private StandardButton[] Choices<T>(T[] values, T selected, Action<T> choose) where T : notnull
+    private StandardButton[] Choices<T>(string name, T[] values, T selected, Action<T> choose) where T : notnull
     {
         var buttons = new StandardButton[values.Length];
         for (int i = 0; i < values.Length; i++)
@@ -142,7 +143,7 @@ internal sealed class CellAppearanceDialog : UiElement
                 string label = values[i].ToString()!;
                 bool active = selected.Equals(values[i]);
                 buttons[i].Text = active ? $"✓ {label}" : label;
-                buttons[i].AccessibleName = active ? $"{label} (selected)" : label;
+                buttons[i].AccessibleName = active ? $"{name} {label} (selected)" : $"{name} {label}";
             }
         }
     }

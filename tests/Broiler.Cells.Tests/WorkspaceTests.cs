@@ -278,6 +278,34 @@ public sealed class WorkspaceTests
         Assert.True(stage.IsFocusOnSheet);
     }
 
+    [Theory]
+    [InlineData("file.open")]
+    [InlineData("file.save-as")]
+    [InlineData("help.about")]
+    [InlineData("format.appearance")]
+    [InlineData("format.appearance", "Enter")] // The color selection.
+    public void EveryControlOfADialogSaysInWordsWhatItIs(string command, string? key = null)
+    {
+        using var stage = new CellsStage();
+        stage.Run(command);
+        if (key is not null)
+            stage.Press(key);
+        var controls = CellsStage.Descendants(stage.Session.ModalElement!).Where(c => c.CanFocus && CellsStage.IsShown(c)).ToArray();
+        Assert.NotEmpty(controls);
+        Assert.All(controls, c => Assert.True(c.GetSemanticNode().Name?.Count(char.IsLetter) >= 2, $"A {c.GetType().Name} is called '{c.GetSemanticNode().Name}'"));
+    }
+
+    [Fact]
+    public void TheNameOfTheFileTypeFollowsTheChoice()
+    {
+        using var stage = new CellsStage();
+        stage.Run("file.save-as");
+        var types = stage.FileDialog!.FileTypeComboBox;
+        Assert.Equal("File type: CSV Files (*.csv)", types.AccessibleName);
+        types.SelectedIndex = types.Items.ToList().FindIndex(i => i.Text.Contains(".xlsx", StringComparison.Ordinal));
+        Assert.Equal("File type: " + types.SelectedItem!.Text, types.AccessibleName);
+    }
+
     [Fact]
     public void EnterClosesTheAboutDialog()
     {
@@ -306,6 +334,17 @@ public sealed class WorkspaceTests
         using var stage = new CellsStage();
         stage.Press("Ctrl+P");
         Assert.Equal("Export as PDF", stage.FileDialog!.Title);
+    }
+
+    [Theory]
+    [InlineData("Ctrl+Shift+S", "report.csv")]
+    [InlineData("Ctrl+P", "report.pdf")]
+    public void TypingReplacesTheSuggestedFileName(string key, string name)
+    {
+        using var stage = new CellsStage();
+        stage.Press(key);
+        stage.Type("report");
+        Assert.Equal(name, stage.FileDialog!.FileNameEdit.Text);
     }
 
     [Fact]

@@ -122,6 +122,17 @@ public sealed class NativeWindowTests
         Assert.True(stage.IsBackInMain);
     });
 
+    [Fact(Skip = Reason, SkipUnless = nameof(IsWindows))]
+    public Task MinimizingKeepsTheSize() => NativeStage.Run(stage =>
+    {
+        var size = stage.View.ViewportProvider!();
+        Assert.Equal((1000, 400), (Math.Round(size.Width), Math.Round(size.Height)));
+        stage.Command(stage.Main, NativeStage.MinimizeCommand);
+        stage.Command(stage.Main, NativeStage.RestoreCommand);
+        Assert.Equal(size, stage.View.ViewportProvider!());
+        Assert.True(stage.IsBackInMain);
+    });
+
     [Theory(Skip = Reason, SkipUnless = nameof(IsWindows))]
     [InlineData("file.open", "Open")]
     [InlineData("file.save-as", "Save As")]
@@ -181,9 +192,9 @@ public sealed class NativeWindowTests
         stage.Press("Escape");
         Assert.Equal("Sheet", reader.Focus.Name);
 
-        stage.Press("Ctrl+O");
-        stage.Dialog("Open");
+        stage.Press("Ctrl+Shift+S");
+        stage.Dialog("Save As");
         stage.Type("report");
-        Assert.Equal("report", reader.Focus.Value);
+        Assert.Equal(("File name", "report.csv"), reader.Focus);
     });
 }
