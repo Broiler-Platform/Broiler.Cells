@@ -59,7 +59,7 @@ dotnet test Broiler.Cells.Tests.slnx -c Release
 
 `Broiler.Cells.Core` holds the workbook and sheet models, formula integration, and serializers. `Broiler.Cells.Controls` provides `CellGrid`, `CellControl`, and `CellEditLine` for embedding grids with optional coordinate headers. `Broiler.Cells.UI` provides the shared application view and commands for the four platform projects. See the [application design](docs/design.md) for control APIs and embedding details.
 
-The [roadmap](docs/roadmap.md) records the original scaffold milestones. The [publication guide](docs/publishing.md) describes the release workflow.
+The [UI/UX roadmap](docs/ui-ux-roadmap.md) tracks the 13 review findings, implementation tasks and release checks. The [original roadmap](docs/roadmap.md) records the completed scaffold milestones. The [publication guide](docs/publishing.md) describes the release workflow.
 
 ## License
 
