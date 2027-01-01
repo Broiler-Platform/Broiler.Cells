@@ -23,7 +23,7 @@ adb install -r src/Broiler.Cells.Android/bin/Release/net10.0-android36.0/org.bro
 info() { adb shell dumpsys window 2>/dev/null | tr -d '\r'; }
 measure() {
   density=$(adb shell wm density | tr -d '\r' | tail -1 | grep -oE '[0-9]+$')
-  top=$(info | grep -oE 'type=statusBars frame=\[0,0\]\[[0-9]+,[0-9]+\]' | head -1 | sed -E 's/.*,([0-9]+)\]$/\1/')
+  top=$(info | grep -oE '(type=statusBars|ITYPE_STATUS_BAR) frame=\[0,0\]\[[0-9]+,[0-9]+\]' | head -1 | sed -E 's/.*,([0-9]+)\]$/\1/')
   left=0; echo "density $density, status bar ${top:-?}, $(adb shell wm size | tr -d '\r' | tr '\n' ' ')"
 }
 at() { awk "BEGIN { printf \"%d %d\", $left + $1 * $density / 160, ${top:-0} + $2 * $density / 160 }"; }
@@ -39,19 +39,26 @@ shot() {
 raw() { adb shell input tap $1 $2; sleep 0.5; } # A key of the on-screen keyboard, in pixels.
 
 start; measure; shot 01-start
+
+# Change the text of a cell in the formula bar, with the on-screen keyboard only.
+tap 104 244; tap 300 93; sleep 1; shot 01a-edit-paper
+raw 225 1873; sleep 1; shot 01b-append-s
+raw 992 2179; sleep 1; shot 01c-enter
+tap 104 272; tap 300 93; sleep 1; raw 992 2179; sleep 1; shot 01d-enter-without-change
+
 twice 296 272; raw 460 1865; raw 808 1712; shot 02-typed-by-touch
 raw 992 2179; shot 03-enter-by-touch
 twice 200 700; adb shell input text low; sleep 1; shot 04-low-cell
 raw 992 2179; shot 05-low-entered
 tap 332 14; key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_ENTER; shot 06-validation
-key KEYCODE_BACK; shot 07-back
+key KEYCODE_BACK; shot 07-back; sleep 6; shot 07b-later
 key KEYCODE_BACK; shot 08-back
 key KEYCODE_BACK; shot 09-back
 key KEYCODE_BACK; shot 10-back
 key KEYCODE_HOME; start; shot 11-returned
-adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 4; shot 12-landscape
+adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 4; shot 12-landscape; sleep 6; shot 12b-later
 adb shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_H; sleep 2; shot 13-landscape-replace
-key KEYCODE_BACK; key KEYCODE_BACK; adb shell settings put system user_rotation 0; sleep 3; shot 14-portrait
+key KEYCODE_BACK; key KEYCODE_BACK; adb shell settings put system user_rotation 0; sleep 3; shot 14-portrait; sleep 6; shot 14b-later
 key KEYCODE_BACK; shot 15-question
 key KEYCODE_TAB KEYCODE_ENTER; sleep 2; shot 16-discarded
 echo "process after Discard: $(adb shell pidof org.broiler.cells || echo none)"

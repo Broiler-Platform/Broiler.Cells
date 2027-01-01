@@ -45,12 +45,17 @@ jobs:
         shell: pwsh
         run: .github/ui-checks/nvda.ps1
 
+      - name: Change the scaling and the size
+        if: always()
+        shell: pwsh
+        run: .github/ui-checks/display.ps1
+
       - name: Keep the log and the pictures
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: screen-reader
-          path: artifacts/nvda
+          name: windows
+          path: artifacts
 
   android:
     name: Android ${{ matrix.api }} on an emulator
