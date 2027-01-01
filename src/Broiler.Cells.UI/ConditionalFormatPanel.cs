@@ -1,264 +1,92 @@
-using System;
-using System.Collections.Generic;
-using System.Globalization;
 using Broiler.Cells.Core;
 using Broiler.Documents.Model;
 using Broiler.Documents.Model.Spreadsheets;
-using Broiler.Graphics;
 using Broiler.Graphics.Color;
 using Broiler.Graphics.Geometry;
-using Broiler.Graphics.Text;
-using Broiler.Input.Keyboard;
 using Broiler.UI;
 using Broiler.UI.Button.Standard;
 using Broiler.UI.Edit.Standard;
 using Broiler.UI.Label.Standard;
-using Broiler.UI.Standard;
 
 namespace Broiler.Cells.UI;
 
-/// <summary>
-/// A non-modal floating dialog for creating and managing conditional formatting rules on cell ranges.
-/// </summary>
-public sealed class ConditionalFormatPanel : UiElement
+/// <summary>Creates and clears the conditional formatting of one range.</summary>
+public sealed class ConditionalFormatPanel : CellsPanel
 {
-    public const double PanelWidth = 360;
-    public const double PanelHeight = 270;
+    public const double PanelWidth = 380;
 
-    private readonly StandardLabel _titleLabel;
-    private readonly StandardButton _closeButton;
+    private static readonly ColorScaleConfiguration Scale = new(
+        MinColor: new BColor(248, 105, 107), MaxColor: new BColor(99, 190, 123), MidColor: new BColor(255, 235, 132));
 
-    private readonly StandardLabel _rangeLabel;
-    private readonly StandardEdit _rangeEdit;
+    private readonly ChoiceList<RuleChoice> _rule = new("Rule", "Which cells are highlighted", RuleChoices.ConditionalFormats.Select(c => (c.Rule, c.Text)));
+    private readonly ChoiceList<int> _style = new("Style", "How matching cells look", RuleChoices.Styles.Select((s, i) => (i, s.Name)));
+    private readonly PanelRow _firstRow, _secondRow, _styleRow;
+    private readonly StandardLabel _summary;
+    private readonly StyleSwatch _swatch = new();
+    private CellRangeAddress? _rescopingConfirmed;
+    private SheetModel? _defaultSheet;
 
-    private readonly StandardLabel _ruleLabel;
-    private readonly StandardButton _btnGreaterThan;
-    private readonly StandardButton _btnLessThan;
-    private readonly StandardButton _btnBetween;
-    private readonly StandardButton _btnContains;
-    private readonly StandardButton _btnDuplicates;
-    private readonly StandardButton _btnColorScale;
+    public ConditionalFormatPanel() : base("Conditional Formatting", PanelWidth)
+    {
+        RangeEdit = PanelControls.Edit("Format range", "Cells to format, such as A1:B10");
+        Val1Edit = PanelControls.Edit("Value", "Value to compare with");
+        Val2Edit = PanelControls.Edit("Second value", "Upper limit");
+        ApplyButton = PanelControls.Button("Apply", "Add the rule (Enter)", Apply, "Apply rule", isPrimary: true);
+        ClearButton = PanelControls.Button("Clear", "Remove rules from the range", Clear, "Clear rules from the range");
+        _summary = PanelControls.Label(string.Empty);
 
-    private readonly StandardLabel _val1Label;
-    private readonly StandardEdit _val1Edit;
-    private readonly StandardLabel _val2Label;
-    private readonly StandardEdit _val2Edit;
+        Rows.Add("Range", new PanelItem(RangeEdit));
+        Rows.Add("Rule", new PanelItem(_rule.Element, Arrange: _rule.Arrange));
+        _firstRow = Rows.Add("Value", new PanelItem(Val1Edit));
+        _secondRow = Rows.Add("and", new PanelItem(Val2Edit));
+        _styleRow = Rows.Add("Style", new PanelItem(_style.Element, Arrange: _style.Arrange));
+        Rows.Add("Preview", new PanelItem(_swatch, 48), new PanelItem(_summary));
+        AddAction(ApplyButton, 90);
+        AddAction(ClearButton, 110);
+        AddAction(PanelControls.Button("Close", "Close without changes (Esc)", Hide), 90, atEnd: true);
 
-    private readonly StandardLabel _styleLabel;
-    private readonly StandardButton _btnStyleRed;
-    private readonly StandardButton _btnStyleGreen;
-    private readonly StandardButton _btnStyleYellow;
+        _rule.Chosen += _ => ShowFields();
+        _style.Chosen += _ => UpdatePreview();
+        foreach (var edit in new[] { RangeEdit, Val1Edit, Val2Edit })
+        {
+            edit.Submitted += (_, _) => Apply();
+            edit.TextChanged += (_, _) => UpdatePreview();
+        }
 
-    private readonly StandardButton _applyButton;
-    private readonly StandardButton _clearButton;
-    private readonly StandardButton _cancelButton;
-
-    private bool _isVisible;
-    private SheetModel? _sheet;
-    private CellRangeAddress _currentRange;
-
-    private ConditionalFormatRuleType _selectedType = ConditionalFormatRuleType.CellIs;
-    private ConditionalFormatOperator _selectedOp = ConditionalFormatOperator.GreaterThan;
-    private int _selectedStylePreset = 0; // 0 = Red, 1 = Green, 2 = Yellow, 3 = ColorScale
+        RangeEdit.TextChanged += (_, _) =>
+        {
+            _rescopingConfirmed = null;
+            ClearButton.Text = "Clear";
+        };
+        _rule.Show(RuleChoices.ConditionalFormats[0].Rule);
+        _style.Show(0);
+        ShowFields();
+    }
 
     public event EventHandler? RuleApplied;
     public event EventHandler? RulesCleared;
     public event EventHandler? CloseRequested;
 
-    public bool IsPanelVisible => _isVisible;
-    public CellRangeAddress CurrentRange => _currentRange;
-    public ConditionalFormatRuleType SelectedType => _selectedType;
-    public ConditionalFormatOperator SelectedOperator => _selectedOp;
+    public CellRangeAddress CurrentRange { get; private set; }
+    public ConditionalFormatRuleType SelectedType => _rule.Value.Type;
+    public ConditionalFormatOperator SelectedOperator => _rule.Value.Operator;
 
-    public StandardEdit RangeEdit => _rangeEdit;
-    public StandardEdit Val1Edit => _val1Edit;
-    public StandardEdit Val2Edit => _val2Edit;
-    public StandardButton ApplyButton => _applyButton;
-    public StandardButton ClearButton => _clearButton;
+    /// <summary>The name of the chosen rule, as shown in the list.</summary>
+    public string SelectedRuleText => _rule.SelectedText;
 
-    public ConditionalFormatPanel()
-    {
-        AccessibleName = "Conditional Formatting Panel";
-        ToolTipText = "Conditional Formatting";
+    /// <summary>The range, condition and style in one sentence.</summary>
+    public string PreviewText => _summary.Text;
 
-        _titleLabel = new StandardLabel
-        {
-            Text = "Conditional Formatting",
-            AccessibleName = "Conditional Formatting Title",
-            Font = new BFontStyle("Segoe UI", 12, BFontWeight.SemiBold),
-            Foreground = CellsPalette.Title,
-        };
+    public StandardEdit RangeEdit { get; }
+    public StandardEdit Val1Edit { get; }
+    public StandardEdit Val2Edit { get; }
+    public StandardButton ApplyButton { get; }
+    public StandardButton ClearButton { get; }
 
-        _closeButton = new StandardButton
-        {
-            Text = "\u2715",
-            AccessibleName = "Close Conditional Formatting",
-            ToolTipText = "Close",
-            CornerRadius = 3,
-            Background = CellsPalette.Surface,
-            BorderColor = BColor.Transparent,
-            Foreground = CellsPalette.Muted,
-            Font = new BFontStyle("Segoe UI", 11),
-            PaddingX = 2,
-            PaddingY = 1,
-        };
-        _closeButton.Clicked += (_, _) => Hide();
+    private protected override UiElement InitialFocus => Val1Edit.Visibility == UiVisibility.Visible ? Val1Edit : _rule.Element;
 
-        _rangeLabel = new StandardLabel
-        {
-            Text = "Range:",
-            Font = new BFontStyle("Segoe UI", 10),
-            Foreground = CellsPalette.Muted,
-        };
-
-        _rangeEdit = new StandardEdit
-        {
-            AccessibleName = "Format Range",
-            ToolTipText = "Cell range (e.g. A1:B10)",
-            Font = new BFontStyle("Segoe UI", 11),
-            CornerRadius = 3,
-            PaddingX = 6,
-            PaddingY = 2,
-            Background = CellsPalette.Surface,
-            BorderColor = CellsPalette.WindowBorder,
-        };
-
-        _ruleLabel = new StandardLabel
-        {
-            Text = "Rule:",
-            Font = new BFontStyle("Segoe UI", 10),
-            Foreground = CellsPalette.Muted,
-        };
-
-        _btnGreaterThan = CreateOptionButton(">", "Greater Than", () => SelectRule(ConditionalFormatRuleType.CellIs, ConditionalFormatOperator.GreaterThan));
-        _btnLessThan = CreateOptionButton("<", "Less Than", () => SelectRule(ConditionalFormatRuleType.CellIs, ConditionalFormatOperator.LessThan));
-        _btnBetween = CreateOptionButton("Between", "Between", () => SelectRule(ConditionalFormatRuleType.CellIs, ConditionalFormatOperator.Between));
-        _btnContains = CreateOptionButton("Text", "Contains Text", () => SelectRule(ConditionalFormatRuleType.ContainsText, ConditionalFormatOperator.None));
-        _btnDuplicates = CreateOptionButton("Dupes", "Duplicate Values", () => SelectRule(ConditionalFormatRuleType.DuplicateValues, ConditionalFormatOperator.None));
-        _btnColorScale = CreateOptionButton("Scale", "Color Scale", () => SelectRule(ConditionalFormatRuleType.ColorScale, ConditionalFormatOperator.None));
-
-        _val1Label = new StandardLabel
-        {
-            Text = "Value:",
-            Font = new BFontStyle("Segoe UI", 10),
-            Foreground = CellsPalette.Muted,
-        };
-
-        _val1Edit = new StandardEdit
-        {
-            AccessibleName = "First value",
-            Font = new BFontStyle("Segoe UI", 11),
-            CornerRadius = 3,
-            PaddingX = 6,
-            PaddingY = 2,
-            Background = CellsPalette.Surface,
-            BorderColor = CellsPalette.WindowBorder,
-            Text = "100",
-        };
-
-        _val2Label = new StandardLabel
-        {
-            Text = "and:",
-            Font = new BFontStyle("Segoe UI", 10),
-            Foreground = CellsPalette.Muted,
-        };
-
-        _val2Edit = new StandardEdit
-        {
-            AccessibleName = "Second value",
-            Font = new BFontStyle("Segoe UI", 11),
-            CornerRadius = 3,
-            PaddingX = 6,
-            PaddingY = 2,
-            Background = CellsPalette.Surface,
-            BorderColor = CellsPalette.WindowBorder,
-            Text = "200",
-        };
-
-        _styleLabel = new StandardLabel
-        {
-            Text = "Format Style:",
-            Font = new BFontStyle("Segoe UI", 10),
-            Foreground = CellsPalette.Muted,
-        };
-
-        _btnStyleRed = CreateOptionButton("Light Red", "Light Red Fill with Dark Red Text", () => SelectStylePreset(0));
-        _btnStyleGreen = CreateOptionButton("Light Green", "Light Green Fill with Dark Green Text", () => SelectStylePreset(1));
-        _btnStyleYellow = CreateOptionButton("Light Yellow", "Light Yellow Fill with Dark Yellow Text", () => SelectStylePreset(2));
-
-        _applyButton = CreateActionButton("Apply", "Apply rule", Apply);
-        _clearButton = CreateActionButton("Clear", "Clear rules for range", Clear);
-        _cancelButton = CreateActionButton("Close", "Close dialog", Hide);
-
-        AddChild(_titleLabel);
-        AddChild(_closeButton);
-        AddChild(_rangeLabel);
-        AddChild(_rangeEdit);
-        AddChild(_ruleLabel);
-        AddChild(_btnGreaterThan);
-        AddChild(_btnLessThan);
-        AddChild(_btnBetween);
-        AddChild(_btnContains);
-        AddChild(_btnDuplicates);
-        AddChild(_btnColorScale);
-        AddChild(_val1Label);
-        AddChild(_val1Edit);
-        AddChild(_val2Label);
-        AddChild(_val2Edit);
-        AddChild(_styleLabel);
-        AddChild(_btnStyleRed);
-        AddChild(_btnStyleGreen);
-        AddChild(_btnStyleYellow);
-        AddChild(_applyButton);
-        AddChild(_clearButton);
-        AddChild(_cancelButton);
-
-        UpdateRuleButtons();
-        UpdateStyleButtons();
-    }
-
-    private static StandardButton CreateOptionButton(string text, string tip, Action action)
-    {
-        var btn = new StandardButton
-        {
-            Text = text,
-            ToolTipText = tip,
-            AccessibleName = tip,
-            CornerRadius = 3,
-            Background = CellsPalette.ToolbarButton,
-            BorderColor = CellsPalette.WindowBorder,
-            Foreground = CellsPalette.Title,
-            Font = new BFontStyle("Segoe UI", 10),
-            PaddingX = 4,
-            PaddingY = 1,
-        };
-        btn.Clicked += (_, _) => action();
-        return btn;
-    }
-
-    private static StandardButton CreateActionButton(string text, string tip, Action action)
-    {
-        var btn = new StandardButton
-        {
-            Text = text,
-            ToolTipText = tip,
-            AccessibleName = tip,
-            CornerRadius = 3,
-            Background = CellsPalette.ToolbarButton,
-            BorderColor = CellsPalette.WindowBorder,
-            Foreground = CellsPalette.Title,
-            Font = new BFontStyle("Segoe UI", 11),
-            PaddingX = 8,
-            PaddingY = 2,
-        };
-        btn.Clicked += (_, _) => action();
-        return btn;
-    }
-
-    public void SetSheet(SheetModel sheet)
-    {
-        _sheet = sheet;
-    }
+    /// <summary>Chooses the sheet for a later <see cref="ShowForRange"/> without one.</summary>
+    public void SetSheet(SheetModel sheet) => _defaultSheet = sheet;
 
     public void ShowForRange(
         CellRangeAddress range,
@@ -266,323 +94,166 @@ public sealed class ConditionalFormatPanel : UiElement
         ConditionalFormatRuleType ruleType = ConditionalFormatRuleType.CellIs,
         ConditionalFormatOperator op = ConditionalFormatOperator.GreaterThan)
     {
-        if (sheet is not null)
-            _sheet = sheet;
-
-        _currentRange = range;
-        _rangeEdit.Text = range.Format();
-        _selectedType = ruleType;
-        _selectedOp = op;
-
-        if (ruleType == ConditionalFormatRuleType.ColorScale)
-            _selectedStylePreset = 3;
-
-        UpdateRuleButtons();
-        UpdateStyleButtons();
-
-        _isVisible = true;
-        Invalidate(UiInvalidationKind.Measure | UiInvalidationKind.Arrange | UiInvalidationKind.Render);
-        _val1Edit.Focus();
-    }
-
-    public void Hide()
-    {
-        if (!_isVisible)
-            return;
-
-        _isVisible = false;
-        Invalidate(UiInvalidationKind.Measure | UiInvalidationKind.Arrange | UiInvalidationKind.Render);
-        CloseRequested?.Invoke(this, EventArgs.Empty);
+        CurrentRange = range;
+        RangeEdit.Text = CellRanges.Describe(range);
+        Val1Edit.Text = string.Empty;
+        Val2Edit.Text = string.Empty;
+        _rescopingConfirmed = null;
+        ClearButton.Text = "Clear";
+        SelectRule(ruleType, op);
+        Open(sheet ?? _defaultSheet);
     }
 
     public void SelectRule(ConditionalFormatRuleType ruleType, ConditionalFormatOperator op)
     {
-        _selectedType = ruleType;
-        _selectedOp = op;
-
-        if (ruleType == ConditionalFormatRuleType.ColorScale)
-            _selectedStylePreset = 3;
-        else if (_selectedStylePreset == 3)
-            _selectedStylePreset = 0;
-
-        UpdateRuleButtons();
-        UpdateStyleButtons();
-        Invalidate(UiInvalidationKind.Arrange | UiInvalidationKind.Render);
+        _rule.Show(new RuleChoice(ruleType, ruleType == ConditionalFormatRuleType.CellIs ? op : ConditionalFormatOperator.None));
+        ShowFields();
     }
 
+    /// <summary>Chooses one of <see cref="RuleChoices.Styles"/>.</summary>
     public void SelectStylePreset(int preset)
     {
-        _selectedStylePreset = preset;
-        UpdateStyleButtons();
-        InvalidateRender();
+        _style.Show(preset);
+        UpdatePreview();
     }
 
-    private void UpdateRuleButtons()
+    private void ShowFields()
     {
-        HighlightButton(_btnGreaterThan, _selectedType == ConditionalFormatRuleType.CellIs && _selectedOp == ConditionalFormatOperator.GreaterThan);
-        HighlightButton(_btnLessThan, _selectedType == ConditionalFormatRuleType.CellIs && _selectedOp == ConditionalFormatOperator.LessThan);
-        HighlightButton(_btnBetween, _selectedType == ConditionalFormatRuleType.CellIs && _selectedOp == ConditionalFormatOperator.Between);
-        HighlightButton(_btnContains, _selectedType == ConditionalFormatRuleType.ContainsText);
-        HighlightButton(_btnDuplicates, _selectedType == ConditionalFormatRuleType.DuplicateValues);
-        HighlightButton(_btnColorScale, _selectedType == ConditionalFormatRuleType.ColorScale);
+        int values = _rule.Value.ValueCount;
+        bool isText = SelectedType == ConditionalFormatRuleType.ContainsText;
+        _firstRow.Label!.Text = isText ? "Text" : values == 2 ? "From" : "Value";
+        Val1Edit.AccessibleName = isText ? "Text to find" : values == 2 ? "Lower limit" : "Value";
+        _secondRow.Label!.Text = "To";
+        Val2Edit.AccessibleName = "Upper limit";
+        _firstRow.Show(values > 0);
+        _secondRow.Show(values > 1);
+        _styleRow.Show(SelectedType != ConditionalFormatRuleType.ColorScale);
+        ClearError();
+        UpdatePreview();
+        Invalidate(UiInvalidationKind.Measure | UiInvalidationKind.Arrange | UiInvalidationKind.Render);
     }
 
-    private void UpdateStyleButtons()
+    private void UpdatePreview()
     {
-        HighlightButton(_btnStyleRed, _selectedStylePreset == 0);
-        HighlightButton(_btnStyleGreen, _selectedStylePreset == 1);
-        HighlightButton(_btnStyleYellow, _selectedStylePreset == 2);
+        string first = Val1Edit.Text.Trim(), second = Val2Edit.Text.Trim();
+        string condition = _rule.Value.ValueCount switch
+        {
+            0 => SelectedRuleText.ToLowerInvariant(),
+            1 => $"{SelectedRuleText.ToLowerInvariant()} {(first.Length == 0 ? "…" : first)}",
+            _ => $"between {(first.Length == 0 ? "…" : first)} and {(second.Length == 0 ? "…" : second)}",
+        };
+        bool isScale = SelectedType == ConditionalFormatRuleType.ColorScale;
+        _summary.Text = $"{RangeEdit.Text.Trim()}: {condition}";
+        _summary.ToolTipText = isScale ? _summary.Text : $"{_summary.Text}, {_style.SelectedText.ToLowerInvariant()}";
+        _summary.AccessibleName = "Preview: " + _summary.ToolTipText;
+        _swatch.Show(isScale ? null : RuleChoices.Styles[Math.Max(0, _style.Value)]);
     }
 
-    private static void HighlightButton(StandardButton btn, bool active)
-    {
-        btn.Background = active ? new BColor(200, 225, 255) : CellsPalette.ToolbarButton;
-        btn.BorderColor = active ? new BColor(0, 100, 200) : CellsPalette.WindowBorder;
-    }
+    private protected override object CaptureState() => (RangeEdit.Text, _rule.Value, _style.Value, Val1Edit.Text, Val2Edit.Text);
+    private protected override void Submit() => Apply();
+    private protected override void OnClosed() => CloseRequested?.Invoke(this, EventArgs.Empty);
 
     public void Apply()
     {
-        if (_sheet is null)
+        if (!CheckTarget() || !TryReadRange(RangeEdit, out var range))
             return;
 
-        if (!CellRangeAddress.TryParse(_rangeEdit.Text.Trim(), out var range))
-            range = _currentRange;
-
-        ConditionalFormatStyle? style = null;
-        ColorScaleConfiguration? colorScale = null;
-
-        if (_selectedType == ConditionalFormatRuleType.ColorScale)
+        int values = _rule.Value.ValueCount;
+        string first = Val1Edit.Text.Trim(), second = Val2Edit.Text.Trim();
+        if (values > 0 && first.Length == 0)
         {
-            colorScale = new ColorScaleConfiguration(
-                MinColor: new BColor(248, 105, 107),  // Soft red
-                MaxColor: new BColor(99, 190, 123),   // Soft green
-                MidColor: new BColor(255, 235, 132)); // Soft yellow
-        }
-        else
-        {
-            style = _selectedStylePreset switch
-            {
-                1 => new ConditionalFormatStyle(
-                    Shading: new BColor(198, 239, 206),
-                    Foreground: new BColor(0, 97, 0)),
-                2 => new ConditionalFormatStyle(
-                    Shading: new BColor(255, 235, 156),
-                    Foreground: new BColor(156, 101, 0)),
-                _ => new ConditionalFormatStyle(
-                    Shading: new BColor(255, 199, 206),
-                    Foreground: new BColor(156, 0, 6))
-            };
+            ShowError(SelectedType == ConditionalFormatRuleType.ContainsText ? "Enter the text to look for." : "Enter a value to compare with.", Val1Edit);
+            return;
         }
 
-        string val1 = _val1Edit.Text.Trim();
-        string val2 = _val2Edit.Text.Trim();
+        if (values > 1 && second.Length == 0)
+        {
+            ShowError("Enter the upper limit too.", Val2Edit);
+            return;
+        }
 
-        var rule = new ConditionalFormatRule(
-            Type: _selectedType,
-            Operator: _selectedOp,
-            Formula1: val1.Length > 0 ? val1 : null,
-            Formula2: _selectedOp == ConditionalFormatOperator.Between && val2.Length > 0 ? val2 : null,
-            Style: style,
-            ColorScale: colorScale);
+        var style = RuleChoices.Styles[Math.Max(0, _style.Value)];
+        bool isScale = SelectedType == ConditionalFormatRuleType.ColorScale;
+        var format = new ConditionalFormat([range], [new ConditionalFormatRule(
+            Type: SelectedType,
+            Operator: SelectedOperator,
+            Formula1: values > 0 ? first : null,
+            Formula2: values > 1 ? second : null,
+            Style: isScale ? null : new ConditionalFormatStyle(Shading: style.Fill, Foreground: style.Text),
+            ColorScale: isScale ? Scale : null)]);
 
-        var format = new ConditionalFormat([range], [rule]);
-        _sheet.AddConditionalFormat(format);
-
+        // The same rule twice would look the same and have to be cleared twice.
+        bool isPresent = TargetSheet!.ConditionalFormats.Any(f => f.Rules.SequenceEqual(format.Rules) && CellRanges.Covers(f.Ranges, range));
+        if (!isPresent)
+            Change("Conditional formatting", () => TargetSheet.AddConditionalFormat(format));
+        CurrentRange = range;
         RuleApplied?.Invoke(this, EventArgs.Empty);
         Hide();
     }
 
     public void Clear()
     {
-        if (_sheet is null)
+        if (!CheckTarget() || !TryReadRange(RangeEdit, out var range))
             return;
 
-        if (!CellRangeAddress.TryParse(_rangeEdit.Text.Trim(), out var range))
-            range = _currentRange;
-
-        var toRemove = new List<ConditionalFormat>();
-        foreach (var cf in _sheet.ConditionalFormats)
+        // Duplicates and color scales compare cells with each other. Taking some away can change how the others look,
+        // which is not what "clear this range" says, so it is explained and has to be chosen once more.
+        var rescoped = TargetSheet!.GetFormatsRescopedByClearing(range);
+        if (rescoped.Count > 0 && _rescopingConfirmed != range)
         {
-            foreach (var r in cf.Ranges)
-            {
-                if (r.StartRow <= range.EndRow && r.EndRow >= range.StartRow &&
-                    r.StartCol <= range.EndCol && r.EndCol >= range.StartCol)
-                {
-                    toRemove.Add(cf);
-                    break;
-                }
-            }
+            _rescopingConfirmed = range;
+            string left = CellRanges.Describe(rescoped.SelectMany(f => CellRanges.Subtract(f.Ranges, range)));
+            string names = string.Join(" and ", rescoped.SelectMany(f => f.Rules).Where(ConditionalFormatEngine.DependsOnRange)
+                .Select(r => RuleChoices.Describe(r).ToLowerInvariant()).Distinct());
+            ShowError($"The rule for {names} compares all its cells with each other. Without {CellRanges.Describe(range)} it will only compare {left}, "
+                + "and those cells can look different. Choose Clear anyway to go on.", RangeEdit);
+            ClearButton.Text = "Clear anyway";
+            FocusField(ClearButton);
+            return;
         }
 
-        foreach (var cf in toRemove)
-            _sheet.RemoveConditionalFormat(cf);
-
+        Change("Clear conditional formatting", () => TargetSheet.ClearConditionalFormats(range));
+        CurrentRange = range;
         RulesCleared?.Invoke(this, EventArgs.Empty);
         Hide();
     }
 
-    protected override bool OnInput(UiInputEvent input)
+    /// <summary>Shows how a matching cell will look.</summary>
+    private sealed class StyleSwatch : UiElement
     {
-        if (!_isVisible)
-            return false;
+        private (string Name, BColor Fill, BColor Text)? _style;
 
-        if (input.Kind == UiInputEventKind.KeyboardKey)
+        public void Show((string Name, BColor Fill, BColor Text)? style)
         {
-            if (input.NativeKeyCode == 27 || string.Equals(input.KeyName, "Escape", StringComparison.OrdinalIgnoreCase))
+            _style = style;
+            AccessibleName = "Example of " + (style?.Name.ToLowerInvariant() ?? "the color scale");
+            InvalidateRender();
+        }
+
+        protected override BSize MeasureCore(BSize availableSize) => new(availableSize.Width, PanelRows.LineHeight);
+
+        protected override void RenderCore(UiRenderContext context)
+        {
+            var list = context.RenderList;
+            var box = new BRect(Bounds.X, Bounds.Y + 3, Bounds.Width, Bounds.Height - 6);
+            if (_style is { } style)
             {
-                Hide();
-                return true;
+                list.FillRect(box, style.Fill);
+                list.DrawText(new Graphics.Text.BTextRun("123", PanelControls.Font, style.Text), new BPoint(box.X + 12, box.Y + 2));
             }
-            if (input.NativeKeyCode == 13 || string.Equals(input.KeyName, "Enter", StringComparison.OrdinalIgnoreCase))
+            else
             {
-                Apply();
-                return true;
+                for (int i = 0; i < 8; i++)
+                {
+                    double t = i / 7.0;
+                    var color = t < 0.5
+                        ? ConditionalFormatEngine.InterpolateColor(Scale.MinColor, Scale.MidColor!.Value, t * 2)
+                        : ConditionalFormatEngine.InterpolateColor(Scale.MidColor!.Value, Scale.MaxColor, t * 2 - 1);
+                    list.FillRect(new BRect(box.X + box.Width / 8 * i, box.Y, box.Width / 8 + 1, box.Height), color);
+                }
             }
+
+            list.StrokeRect(box, CellsPalette.WindowBorder, 1);
         }
-
-        if (input.Kind == UiInputEventKind.PointerButton && Bounds.Contains(input.Position))
-        {
-            base.OnInput(input);
-            return true;
-        }
-
-        return base.OnInput(input);
-    }
-
-    protected override BSize MeasureCore(BSize availableSize)
-    {
-        if (!_isVisible)
-            return new BSize(0, 0);
-
-        _titleLabel.Measure(new BSize(280, 22));
-        _closeButton.Measure(new BSize(24, 24));
-        _rangeLabel.Measure(new BSize(50, 20));
-        _rangeEdit.Measure(new BSize(280, 22));
-
-        _ruleLabel.Measure(new BSize(50, 20));
-        _btnGreaterThan.Measure(new BSize(36, 22));
-        _btnLessThan.Measure(new BSize(36, 22));
-        _btnBetween.Measure(new BSize(56, 22));
-        _btnContains.Measure(new BSize(46, 22));
-        _btnDuplicates.Measure(new BSize(52, 22));
-        _btnColorScale.Measure(new BSize(50, 22));
-
-        _val1Label.Measure(new BSize(50, 20));
-        _val1Edit.Measure(new BSize(100, 22));
-        _val2Label.Measure(new BSize(35, 20));
-        _val2Edit.Measure(new BSize(100, 22));
-
-        _styleLabel.Measure(new BSize(80, 20));
-        _btnStyleRed.Measure(new BSize(80, 22));
-        _btnStyleGreen.Measure(new BSize(85, 22));
-        _btnStyleYellow.Measure(new BSize(85, 22));
-
-        _applyButton.Measure(new BSize(80, 26));
-        _clearButton.Measure(new BSize(80, 26));
-        _cancelButton.Measure(new BSize(80, 26));
-
-        return new BSize(PanelWidth, PanelHeight);
-    }
-
-    protected override void ArrangeCore(BRect finalRect)
-    {
-        if (!_isVisible)
-        {
-            var zero = new BRect(0, 0, 0, 0);
-            _titleLabel.Arrange(zero);
-            _closeButton.Arrange(zero);
-            _rangeLabel.Arrange(zero);
-            _rangeEdit.Arrange(zero);
-            _ruleLabel.Arrange(zero);
-            _btnGreaterThan.Arrange(zero);
-            _btnLessThan.Arrange(zero);
-            _btnBetween.Arrange(zero);
-            _btnContains.Arrange(zero);
-            _btnDuplicates.Arrange(zero);
-            _btnColorScale.Arrange(zero);
-            _val1Label.Arrange(zero);
-            _val1Edit.Arrange(zero);
-            _val2Label.Arrange(zero);
-            _val2Edit.Arrange(zero);
-            _styleLabel.Arrange(zero);
-            _btnStyleRed.Arrange(zero);
-            _btnStyleGreen.Arrange(zero);
-            _btnStyleYellow.Arrange(zero);
-            _applyButton.Arrange(zero);
-            _clearButton.Arrange(zero);
-            _cancelButton.Arrange(zero);
-            return;
-        }
-
-        double left = finalRect.Left;
-        double top = finalRect.Top;
-
-        _titleLabel.Arrange(new BRect(left + 12, top + 8, 300, 22));
-        _closeButton.Arrange(new BRect(left + 326, top + 6, 24, 24));
-
-        _rangeLabel.Arrange(new BRect(left + 12, top + 36, 50, 22));
-        _rangeEdit.Arrange(new BRect(left + 64, top + 34, 284, 24));
-
-        _ruleLabel.Arrange(new BRect(left + 12, top + 68, 45, 22));
-        _btnGreaterThan.Arrange(new BRect(left + 64, top + 66, 36, 24));
-        _btnLessThan.Arrange(new BRect(left + 104, top + 66, 36, 24));
-        _btnBetween.Arrange(new BRect(left + 144, top + 66, 56, 24));
-        _btnContains.Arrange(new BRect(left + 204, top + 66, 44, 24));
-        _btnDuplicates.Arrange(new BRect(left + 252, top + 66, 46, 24));
-        _btnColorScale.Arrange(new BRect(left + 302, top + 66, 46, 24));
-
-        bool showVal1 = _selectedType != ConditionalFormatRuleType.DuplicateValues && _selectedType != ConditionalFormatRuleType.ColorScale;
-        bool showVal2 = _selectedType == ConditionalFormatRuleType.CellIs && _selectedOp == ConditionalFormatOperator.Between;
-
-        if (showVal1)
-        {
-            _val1Label.Arrange(new BRect(left + 12, top + 100, 48, 22));
-            _val1Edit.Arrange(new BRect(left + 64, top + 98, showVal2 ? 110 : 284, 24));
-        }
-        else
-        {
-            _val1Label.Arrange(new BRect(0, 0, 0, 0));
-            _val1Edit.Arrange(new BRect(0, 0, 0, 0));
-        }
-
-        if (showVal2)
-        {
-            _val2Label.Arrange(new BRect(left + 180, top + 100, 32, 22));
-            _val2Edit.Arrange(new BRect(left + 216, top + 98, 132, 24));
-        }
-        else
-        {
-            _val2Label.Arrange(new BRect(0, 0, 0, 0));
-            _val2Edit.Arrange(new BRect(0, 0, 0, 0));
-        }
-
-        _styleLabel.Arrange(new BRect(left + 12, top + 134, 300, 20));
-        _btnStyleRed.Arrange(new BRect(left + 12, top + 158, 104, 26));
-        _btnStyleGreen.Arrange(new BRect(left + 122, top + 158, 108, 26));
-        _btnStyleYellow.Arrange(new BRect(left + 236, top + 158, 112, 26));
-
-        _applyButton.Arrange(new BRect(left + 12, top + 224, 100, 28));
-        _clearButton.Arrange(new BRect(left + 118, top + 224, 100, 28));
-        _cancelButton.Arrange(new BRect(left + 248, top + 224, 100, 28));
-    }
-
-    protected override void RenderCore(UiRenderContext context)
-    {
-        if (!_isVisible)
-            return;
-
-        var list = context.RenderList;
-
-        // Shadow
-        list.FillRect(new BRect(Bounds.X + 3, Bounds.Y + 3, Bounds.Width, Bounds.Height), new BColor(0, 0, 0, 45));
-
-        // Panel Surface
-        list.FillRect(Bounds, CellsPalette.Surface);
-        list.StrokeRect(Bounds, CellsPalette.WindowBorder, 1);
-
-        // Header separator
-        list.FillRect(new BRect(Bounds.X + 8, Bounds.Y + 30, Bounds.Width - 16, 1), CellsPalette.WindowBorder);
-
-        base.RenderCore(context);
     }
 }

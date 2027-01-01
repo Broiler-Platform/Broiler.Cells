@@ -1,307 +1,91 @@
-using System;
 using Broiler.Cells.Core;
 using Broiler.Documents.Model;
-using Broiler.Graphics;
 using Broiler.Graphics.Color;
-using Broiler.Graphics.Geometry;
-using Broiler.Graphics.Text;
-using Broiler.Input.Keyboard;
 using Broiler.UI;
 using Broiler.UI.Button.Standard;
 using Broiler.UI.Edit.Standard;
-using Broiler.UI.Label.Standard;
-using Broiler.UI.Standard;
 
 namespace Broiler.Cells.UI;
 
-/// <summary>
-/// A lightweight, non-modal floating note / comment editor panel.
-/// Allows viewing, editing, saving, and deleting cell annotations.
-/// </summary>
-public sealed class NoteEditPanel : UiElement
+/// <summary>Writes, changes and deletes the note of one cell.</summary>
+public sealed class NoteEditPanel : CellsPanel
 {
-    public const double PanelWidth = 300;
-    public const double PanelHeight = 200;
+    public const double PanelWidth = 320;
 
-    private readonly StandardLabel _titleLabel;
-    private readonly StandardButton _closeButton;
-    private readonly StandardLabel _authorLabel;
-    private readonly StandardEdit _authorEdit;
-    private readonly StandardLabel _textLabel;
-    private readonly StandardEdit _textEdit;
-    private readonly StandardButton _saveButton;
-    private readonly StandardButton _deleteButton;
-    private readonly StandardButton _cancelButton;
-
-    private bool _isVisible;
-    private int _targetRow;
-    private int _targetColumn;
-    private string _cellAddress = string.Empty;
+    public NoteEditPanel() : base("Note", PanelWidth, labelWidth: 56)
+    {
+        AuthorEdit = PanelControls.Edit("Author", "Author name (optional)");
+        TextEdit = PanelControls.Edit("Note text", "Text of the note (Enter to save)");
+        SaveButton = PanelControls.Button("Save", "Save the note (Enter)", Save, "Save note", isPrimary: true);
+        DeleteButton = PanelControls.Button("Delete", "Remove the note from the cell", Delete, "Delete note");
+        CancelButton = PanelControls.Button("Cancel", "Close without changes (Esc)", Hide);
+        Rows.Add("Text", new PanelItem(TextEdit));
+        Rows.Add("Author", new PanelItem(AuthorEdit));
+        AddAction(SaveButton, 80);
+        AddAction(DeleteButton, 80);
+        AddAction(CancelButton, 80, atEnd: true);
+        AuthorEdit.Submitted += (_, _) => Save();
+        TextEdit.Submitted += (_, _) => Save();
+    }
 
     public event EventHandler<(int Row, int Column, string Text, string? Author)>? NoteSaved;
     public event EventHandler<(int Row, int Column)>? NoteDeleted;
     public event EventHandler? CloseRequested;
 
-    public bool IsPanelVisible => _isVisible;
-    public int TargetRow => _targetRow;
-    public int TargetColumn => _targetColumn;
-    public string CellAddressText => _cellAddress;
-    public string NoteText
+    public int TargetRow { get; private set; }
+    public int TargetColumn { get; private set; }
+    public string CellAddressText { get; private set; } = string.Empty;
+    public string NoteText { get => TextEdit.Text; set => TextEdit.Text = value; }
+    public string NoteAuthor { get => AuthorEdit.Text; set => AuthorEdit.Text = value; }
+    public StandardEdit TextEdit { get; }
+    public StandardEdit AuthorEdit { get; }
+    public StandardButton SaveButton { get; }
+    public StandardButton DeleteButton { get; }
+    public StandardButton CancelButton { get; }
+
+    private protected override UiElement InitialFocus => TextEdit;
+    private protected override BColor SurfaceColor => new(254, 249, 217);
+
+    public void Show(int row, int column, string a1Address, CellNote? existingNote = null, SheetModel? sheet = null)
     {
-        get => _textEdit.Text;
-        set => _textEdit.Text = value;
-    }
-    public string NoteAuthor
-    {
-        get => _authorEdit.Text;
-        set => _authorEdit.Text = value;
-    }
-    public StandardEdit TextEdit => _textEdit;
-    public StandardEdit AuthorEdit => _authorEdit;
-    public StandardButton SaveButton => _saveButton;
-    public StandardButton DeleteButton => _deleteButton;
-    public StandardButton CancelButton => _cancelButton;
-    public StandardButton CloseButton => _closeButton;
-
-    public NoteEditPanel()
-    {
-        AccessibleName = "Cell Note editor";
-        ToolTipText = "Cell Note";
-
-        _titleLabel = new StandardLabel("Cell Note", StandardLabelRole.Default)
-        {
-            Font = new BFontStyle("Segoe UI", 12, BFontWeight.Bold),
-            Foreground = new BColor(40, 40, 40),
-            AccessibleName = "Note title",
-        };
-
-        _closeButton = CreateSmallButton("✕", "Close (Esc)", Hide);
-
-        _authorLabel = new StandardLabel("Author:", StandardLabelRole.Default)
-        {
-            Font = new BFontStyle("Segoe UI", 10),
-            Foreground = new BColor(90, 85, 60),
-        };
-
-        _authorEdit = new StandardEdit
-        {
-            AccessibleName = "Author",
-            ToolTipText = "Author name (optional)",
-            Font = new BFontStyle("Segoe UI", 11),
-            CornerRadius = 3,
-            PaddingX = 6,
-            PaddingY = 2,
-            Background = CellsPalette.Surface,
-            BorderColor = CellsPalette.WindowBorder,
-        };
-
-        _textLabel = new StandardLabel("Note text:", StandardLabelRole.Default)
-        {
-            Font = new BFontStyle("Segoe UI", 10),
-            Foreground = new BColor(90, 85, 60),
-        };
-
-        _textEdit = new StandardEdit
-        {
-            AccessibleName = "Note text",
-            ToolTipText = "Note text (Press Ctrl+Enter to save)",
-            Font = new BFontStyle("Segoe UI", 11),
-            CornerRadius = 3,
-            PaddingX = 6,
-            PaddingY = 4,
-            Background = CellsPalette.Surface,
-            BorderColor = CellsPalette.WindowBorder,
-        };
-        _textEdit.Submitted += (_, _) => Save();
-
-        _saveButton = CreateSmallButton("Save", "Save note (Ctrl+Enter)", Save);
-        _deleteButton = CreateSmallButton("Delete", "Delete note", Delete);
-        _cancelButton = CreateSmallButton("Cancel", "Cancel (Esc)", Hide);
-
-        AddChild(_titleLabel);
-        AddChild(_closeButton);
-        AddChild(_authorLabel);
-        AddChild(_authorEdit);
-        AddChild(_textLabel);
-        AddChild(_textEdit);
-        AddChild(_saveButton);
-        AddChild(_deleteButton);
-        AddChild(_cancelButton);
+        TargetRow = row;
+        TargetColumn = column;
+        CellAddressText = a1Address;
+        AuthorEdit.Text = existingNote?.Author ?? string.Empty;
+        TextEdit.Text = existingNote?.Text ?? string.Empty;
+        DeleteButton.IsEnabled = existingNote is not null;
+        Open(sheet, $"Note for {a1Address}");
     }
 
-    private static StandardButton CreateSmallButton(string text, string tip, Action action)
-    {
-        var btn = new StandardButton
-        {
-            Text = text,
-            ToolTipText = tip,
-            AccessibleName = tip,
-            CornerRadius = 3,
-            Background = CellsPalette.ToolbarButton,
-            BorderColor = CellsPalette.WindowBorder,
-            Foreground = CellsPalette.Title,
-            Font = new BFontStyle("Segoe UI", 11),
-            PaddingX = 6,
-            PaddingY = 2,
-        };
-        btn.Clicked += (_, _) => action();
-        return btn;
-    }
+    private protected override object CaptureState() => (TextEdit.Text, AuthorEdit.Text);
+    private protected override void Submit() => Save();
+    private protected override void OnClosed() => CloseRequested?.Invoke(this, EventArgs.Empty);
 
-    public void Show(int row, int column, string a1Address, CellNote? existingNote = null)
-    {
-        _targetRow = row;
-        _targetColumn = column;
-        _cellAddress = a1Address;
-        _titleLabel.Text = $"Note - {a1Address}";
-        _authorEdit.Text = existingNote?.Author ?? string.Empty;
-        _textEdit.Text = existingNote?.Text ?? string.Empty;
-        _deleteButton.IsEnabled = existingNote is not null;
-
-        _isVisible = true;
-        Invalidate(UiInvalidationKind.Measure | UiInvalidationKind.Arrange | UiInvalidationKind.Render);
-        _textEdit.Focus();
-    }
-
-    public void Hide()
-    {
-        if (!_isVisible)
-            return;
-
-        _isVisible = false;
-        Invalidate(UiInvalidationKind.Measure | UiInvalidationKind.Arrange | UiInvalidationKind.Render);
-        CloseRequested?.Invoke(this, EventArgs.Empty);
-    }
+    // A panel that is used on its own has no sheet to check. Its owner decides what to do with the events.
+    private bool IsReady => IsPanelVisible && (TargetSheet is null || CheckTarget());
 
     public void Save()
     {
-        if (!_isVisible)
+        if (!IsReady)
             return;
 
-        string text = _textEdit.Text.Trim();
-        string author = _authorEdit.Text.Trim();
+        string text = TextEdit.Text.Trim(), author = AuthorEdit.Text.Trim();
         if (text.Length == 0)
         {
             Delete();
             return;
         }
 
-        NoteSaved?.Invoke(this, (_targetRow, _targetColumn, text, author.Length > 0 ? author : null));
+        NoteSaved?.Invoke(this, (TargetRow, TargetColumn, text, author.Length > 0 ? author : null));
         Hide();
     }
 
     public void Delete()
     {
-        if (!_isVisible)
+        if (!IsReady)
             return;
 
-        NoteDeleted?.Invoke(this, (_targetRow, _targetColumn));
+        NoteDeleted?.Invoke(this, (TargetRow, TargetColumn));
         Hide();
-    }
-
-    protected override bool OnInput(UiInputEvent input)
-    {
-        if (!_isVisible)
-            return false;
-
-        if (input.Kind == UiInputEventKind.KeyboardKey)
-        {
-            if (IsKey(input, 27, "Escape"))
-            {
-                Hide();
-                return true;
-            }
-
-            if (IsKey(input, 13, "Enter") && input.KeyModifiers.HasFlag(KeyboardModifierState.Control))
-            {
-                Save();
-                return true;
-            }
-        }
-
-        if (input.Kind == UiInputEventKind.PointerButton && Bounds.Contains(input.Position))
-        {
-            base.OnInput(input);
-            return true; // Absorb click inside panel so it doesn't punch through
-        }
-
-        return base.OnInput(input);
-    }
-
-    private static bool IsKey(UiInputEvent input, int nativeKeyCode, string name) =>
-        input.NativeKeyCode == nativeKeyCode ||
-        string.Equals(input.KeyName, name, StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(input.KeyName, "VirtualKey:" + nativeKeyCode.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
-
-    protected override BSize MeasureCore(BSize availableSize)
-    {
-        if (!_isVisible)
-            return new BSize(0, 0);
-
-        _titleLabel.Measure(new BSize(240, 22));
-        _closeButton.Measure(new BSize(24, 24));
-        _authorLabel.Measure(new BSize(50, 22));
-        _authorEdit.Measure(new BSize(226, 24));
-        _textLabel.Measure(new BSize(100, 20));
-        _textEdit.Measure(new BSize(280, 68));
-        _saveButton.Measure(new BSize(76, 26));
-        _deleteButton.Measure(new BSize(76, 26));
-        _cancelButton.Measure(new BSize(76, 26));
-
-        return new BSize(PanelWidth, PanelHeight);
-    }
-
-    protected override void ArrangeCore(BRect finalRect)
-    {
-        if (!_isVisible)
-        {
-            var zero = new BRect(0, 0, 0, 0);
-            _titleLabel.Arrange(zero);
-            _closeButton.Arrange(zero);
-            _authorLabel.Arrange(zero);
-            _authorEdit.Arrange(zero);
-            _textLabel.Arrange(zero);
-            _textEdit.Arrange(zero);
-            _saveButton.Arrange(zero);
-            _deleteButton.Arrange(zero);
-            _cancelButton.Arrange(zero);
-            return;
-        }
-
-        double left = finalRect.Left;
-        double top = finalRect.Top;
-
-        _titleLabel.Arrange(new BRect(left + 10, top + 8, 250, 22));
-        _closeButton.Arrange(new BRect(left + 266, top + 6, 24, 24));
-
-        _authorLabel.Arrange(new BRect(left + 10, top + 34, 50, 22));
-        _authorEdit.Arrange(new BRect(left + 64, top + 32, 226, 24));
-
-        _textLabel.Arrange(new BRect(left + 10, top + 60, 100, 18));
-        _textEdit.Arrange(new BRect(left + 10, top + 80, 280, 72));
-
-        _saveButton.Arrange(new BRect(left + 10, top + 160, 80, 28));
-        _deleteButton.Arrange(new BRect(left + 96, top + 160, 80, 28));
-        _cancelButton.Arrange(new BRect(left + 182, top + 160, 80, 28));
-    }
-
-    protected override void RenderCore(UiRenderContext context)
-    {
-        if (!_isVisible)
-            return;
-
-        var list = context.RenderList;
-
-        // Shadow
-        list.FillRect(new BRect(Bounds.X + 3, Bounds.Y + 3, Bounds.Width, Bounds.Height), new BColor(0, 0, 0, 45));
-
-        // Pale yellow Post-It note card background
-        list.FillRect(Bounds, new BColor(254, 249, 217)); // #FEF9D9
-        list.StrokeRect(Bounds, new BColor(218, 204, 140), 1);
-
-        // Header separator line
-        list.FillRect(new BRect(Bounds.X + 8, Bounds.Y + 30, Bounds.Width - 16, 1), new BColor(230, 216, 150));
-
-        base.RenderCore(context);
     }
 }

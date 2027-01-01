@@ -56,7 +56,7 @@ public sealed class CellsApp : IDisposable
             .WithDispatcher(new ImmediateUiDispatcher())
             .Build(_host);
 
-        SheetModel sheet = initialSheet ?? CreateDefaultSheet();
+        SheetModel sheet = initialSheet ?? CellsSample.Create();
         _view = new CellsView(sheet, compactMode: _compactMode, fileAction: fileAction, webAction: webAction, printHost: printHost ?? (host as IUiPrintHost))
         {
             OpenUrl = openUrl,
@@ -90,7 +90,6 @@ public sealed class CellsApp : IDisposable
         _tooltip.Deactivate();
 
         StandardThemeController.Apply(_session, CellsView.Theme);
-        _view.CellControl.SelectCell(new CellPosition(0, 0));
     }
 
     public UiSession Session => _session;
@@ -99,15 +98,25 @@ public sealed class CellsApp : IDisposable
     public StandardToolbar Toolbar => _view.Toolbar;
     public CellEditLine CellEditLine => _view.CellEditLine;
     public CellControl CellControl => _view.CellControl;
-    public string WindowTitle => string.IsNullOrEmpty(_view.CurrentFilePath)
-        ? ApplicationName
-        : $"{ApplicationName} - {System.IO.Path.GetFileName(_view.CurrentFilePath)}";
+    public string WindowTitle => _view.WindowTitle;
 
     public BRenderList RenderFrame() => _session.RenderFrame();
 
+    /// <summary>
+    /// Ends the application after unsaved work was dealt with. Hosts call this for every way to close their window.
+    /// </summary>
+    public void RequestClose() => _view.ExitApplication();
+
+    /// <summary>What the back button of a device does: closes what is in front, and only then the application.</summary>
+    public void GoBack()
+    {
+        if (!_view.CloseFront())
+            RequestClose();
+    }
+
     public bool Dispatch(UiInputEvent input)
     {
-        bool handled = _session.DispatchInput(input);
+        bool handled = _session.DispatchInput(input) || CellsView.MoveFocusInDialog(_session, input);
         UpdateTooltip(input);
         return handled;
     }
@@ -141,22 +150,6 @@ public sealed class CellsApp : IDisposable
 
         _isTicking = wanted;
         _setTicking?.Invoke(wanted);
-    }
-
-    private static SheetModel CreateDefaultSheet()
-    {
-        return new SheetModel(initialValue: (row, column) => (row, column) switch
-        {
-            (0, 0) => "Item",
-            (0, 1) => "Quantity",
-            (1, 0) => "Paper",
-            (1, 1) => "12",
-            (2, 0) => "Pens",
-            (2, 1) => "4",
-            (4, 0) => "Long text stays inside this cell",
-            (9, 9) => "Last cell",
-            _ => string.Empty,
-        });
     }
 
     public void Dispose()

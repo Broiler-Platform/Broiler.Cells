@@ -214,15 +214,8 @@ public sealed class MenuAndSerializationTests
         Assert.Equal("Edit", editMenu.Text);
         Assert.Equal('E', editMenu.AccessKey);
         var nonSeparatorEditItems = editMenu.Children.Where(i => !i.IsSeparator).ToList();
-        Assert.True(nonSeparatorEditItems.Count >= 8);
-        Assert.Equal("edit.cut", nonSeparatorEditItems[0].Id);
-        Assert.Equal("edit.copy", nonSeparatorEditItems[1].Id);
-        Assert.Equal("edit.paste", nonSeparatorEditItems[2].Id);
-        Assert.Equal("edit.clear", nonSeparatorEditItems[3].Id);
-        Assert.Equal("edit.find", nonSeparatorEditItems[4].Id);
-        Assert.Equal("edit.replace", nonSeparatorEditItems[5].Id);
-        Assert.Equal("edit.insert-note", nonSeparatorEditItems[6].Id);
-        Assert.Equal("edit.delete-note", nonSeparatorEditItems[7].Id);
+        Assert.Equal(["edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.clear", "edit.find", "edit.replace",
+            "edit.insert-note", "edit.delete-note"], nonSeparatorEditItems.Take(10).Select(i => i.Id));
         Assert.Contains(nonSeparatorEditItems, i => i.Id == "edit.fill");
         Assert.Contains(nonSeparatorEditItems, i => i.Id == "edit.remove-hyperlink");
 

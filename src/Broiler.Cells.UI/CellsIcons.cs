@@ -51,6 +51,76 @@ public static class CellsIcons
         pen.Column(12.3, 9.8, 5.6, Stroke);
     }
 
+    public static void Undo(BRenderList list, BRect box, BColor color)
+    {
+        var pen = new Pen(list, box, color);
+        // An arrow that turns back to the left.
+        pen.Triangle(1, 5.5, 6, 1.8, 6, 9.2);
+        pen.Bar(5.5, 4.7, 7.5, 1.7);
+        pen.Column(12.3, 4.7, 7.8, 1.7);
+        pen.Bar(6, 10.8, 8, 1.7);
+    }
+
+    public static void Redo(BRenderList list, BRect box, BColor color)
+    {
+        var pen = new Pen(list, box, color);
+        pen.Triangle(15, 5.5, 10, 1.8, 10, 9.2);
+        pen.Bar(3, 4.7, 7.5, 1.7);
+        pen.Column(2, 4.7, 7.8, 1.7);
+        pen.Bar(2, 10.8, 8, 1.7);
+    }
+
+    public static void WrapText(BRenderList list, BRect box, BColor color)
+    {
+        var pen = new Pen(list, box, color);
+        pen.Bar(2, 3, 12, Stroke);
+        pen.Bar(2, 7.3, 11, Stroke);
+        pen.Column(12, 7.3, 5, Stroke);
+        pen.Bar(8.5, 10.9, 4.5, Stroke);
+        pen.Triangle(6, 11.6, 9, 9.2, 9, 14);
+        pen.Bar(2, 10.9, 2.6, Stroke);
+    }
+
+    public static void Gridlines(BRenderList list, BRect box, BColor color)
+    {
+        var pen = new Pen(list, box, color);
+        pen.Outline(1.5, 1.5, 13, 13, 1);
+        foreach (double line in new[] { 5.5, 9.5 })
+        {
+            pen.Bar(1.5, line, 13, 1);
+            pen.Column(line, 1.5, 13, 1);
+        }
+    }
+
+    public static void FreezePanes(BRenderList list, BRect box, BColor color)
+    {
+        var pen = new Pen(list, box, color);
+        pen.Outline(1.5, 1.5, 13, 13, Stroke);
+        pen.Rect(1.5, 1.5, 13, 4);
+        pen.Rect(1.5, 1.5, 4, 13);
+    }
+
+    public static void Appearance(BRenderList list, BRect box, BColor color)
+    {
+        var pen = new Pen(list, box, color);
+        // A letter above a bar of color.
+        pen.Line(4.2, 10.4, 8, 1.8, 1.5);
+        pen.Line(11.8, 10.4, 8, 1.8, 1.5);
+        pen.Bar(5.6, 7, 4.8, 1.4);
+        pen.Rect(2.5, 12.2, 11, 2.3);
+    }
+
+    public static void Recalculate(BRenderList list, BRect box, BColor color)
+    {
+        var pen = new Pen(list, box, color);
+        // A calculator: its display and keys.
+        pen.Outline(2.5, 1, 11, 14, Stroke);
+        pen.Rect(4.8, 3.2, 6.4, 2.6);
+        for (int row = 0; row < 2; row++)
+            for (int column = 0; column < 3; column++)
+                pen.Rect(4.6 + column * 2.6, 7.6 + row * 3, 1.7, 1.7);
+    }
+
     public static void Cut(BRenderList list, BRect box, BColor color)
     {
         var pen = new Pen(list, box, color);

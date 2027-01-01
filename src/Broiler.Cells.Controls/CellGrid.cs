@@ -805,6 +805,9 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
     /// <summary>Raised when a draft starts, its text changes or it ends.</summary>
     public event EventHandler? DraftChanged;
 
+    /// <summary>What the keyboard should work on: the editor while a cell is being edited, otherwise the grid.</summary>
+    public UiElement KeyboardTarget => _isEditing ? _editor : this;
+
     /// <summary>The text being typed into the active cell, or null when nothing is being edited.</summary>
     public string? Draft => _isEditing ? _editor.Text : null;
 
@@ -1827,7 +1830,7 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         return input.Kind switch
         {
             UiInputEventKind.PointerButton => HandlePointerButton(input),
-            UiInputEventKind.KeyboardKey => HandleKeyboardKey(input),
+            UiInputEventKind.KeyboardKey => HandleKeyboardKey(input) || ApplicationKeys?.Invoke(input) == true,
             UiInputEventKind.TextInput => HandleTextInput(input),
             _ => false,
         };
@@ -2056,12 +2059,21 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         Session?.ReleaseInputCapture(this);
     }
 
+    /// <summary>
+    /// Offers keys that the grid does not use to the application. Without this, the scrolling area around the grid takes
+    /// some of them, such as Ctrl+PageDown, before the application sees them.
+    /// </summary>
+    public Func<UiInputEvent, bool>? ApplicationKeys { get; set; }
+
     private bool HandleKeyboardKey(UiInputEvent input)
     {
         if (input.KeyTransition != KeyboardKeyTransition.Down)
             return false;
 
-        if (!_isEditing && input.KeyModifiers.HasFlag(KeyboardModifierState.Control) && !input.KeyModifiers.HasFlag(KeyboardModifierState.Alt))
+        bool hasShift = input.KeyModifiers.HasFlag(KeyboardModifierState.Shift);
+        bool hasControl = input.KeyModifiers.HasFlag(KeyboardModifierState.Control);
+        bool hasAlt = input.KeyModifiers.HasFlag(KeyboardModifierState.Alt);
+        if (!_isEditing && hasControl && !hasAlt)
         {
             if (IsKey(input, 0x44, "D"))
             {
@@ -2073,8 +2085,8 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
             }
         }
 
-        if ((input.KeyModifiers.HasFlag(KeyboardModifierState.Alt) && IsKey(input, 0x28, "Down")) ||
-            IsKey(input, 0x73, "F4"))
+        // Alt+F4 closes the window and must not open a list on the way.
+        if ((hasAlt && IsKey(input, 0x28, "Down")) || (!hasAlt && !hasControl && IsKey(input, 0x73, "F4")))
         {
             if (SelectedCell is { } sel && Sheet.GetDataValidation(sel.Row, sel.Column) is { Type: DataValidationType.List, ShowDropdown: true } dv)
             {
@@ -2106,7 +2118,7 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
 
             if (IsKey(input, 0x0D, "Enter"))
             {
-                if (input.KeyModifiers.HasFlag(KeyboardModifierState.Alt))
+                if (hasAlt)
                 {
                     int selStart = _editor.SelectionStart;
                     int selLength = _editor.SelectionLength;
@@ -2126,14 +2138,15 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
             if (IsKey(input, 0x09, "Tab"))
             {
                 if (CommitEdit())
-                    Navigate(0, input.KeyModifiers.HasFlag(KeyboardModifierState.Shift) ? -1 : 1);
+                    Navigate(0, hasShift ? -1 : 1);
                 return true;
             }
 
             return false;
         }
 
-        if (IsKey(input, 0x71, "F2"))
+        // With Shift, F2 opens the note of the cell, which is a command of the application.
+        if (IsKey(input, 0x71, "F2") && !hasShift && !hasControl && !hasAlt)
         {
             if (SelectedCell is { } selected)
             {
@@ -2152,31 +2165,34 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         }
 
         // Tab walks through cells, as in any spreadsheet. F6 leaves the grid.
-        if (IsKey(input, 0x09, "Tab") && SelectedCell is not null
-            && !input.KeyModifiers.HasFlag(KeyboardModifierState.Control) && !input.KeyModifiers.HasFlag(KeyboardModifierState.Alt))
+        if (IsKey(input, 0x09, "Tab") && SelectedCell is not null && !hasControl && !hasAlt)
         {
-            Navigate(0, input.KeyModifiers.HasFlag(KeyboardModifierState.Shift) ? -1 : 1);
+            Navigate(0, hasShift ? -1 : 1);
             return true;
         }
 
+        // Alt makes an arrow key a command of the application, such as Shift+Alt+Right for grouping.
+        if (hasAlt)
+            return false;
+
         if (IsKey(input, 0x25, "Left"))
         {
-            Navigate(0, -1);
+            Navigate(0, -1, extend: hasShift);
             return true;
         }
         if (IsKey(input, 0x27, "Right"))
         {
-            Navigate(0, 1);
+            Navigate(0, 1, extend: hasShift);
             return true;
         }
         if (IsKey(input, 0x26, "Up"))
         {
-            Navigate(-1, 0);
+            Navigate(-1, 0, extend: hasShift);
             return true;
         }
         if (IsKey(input, 0x28, "Down"))
         {
-            Navigate(1, 0);
+            Navigate(1, 0, extend: hasShift);
             return true;
         }
 
@@ -2200,7 +2216,9 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         return false;
     }
 
-    public void Navigate(int deltaRow, int deltaColumn)
+    /// <summary>Moves the active cell over merged and hidden cells to the next visible one.</summary>
+    /// <param name="extend">Keeps the cell where the selection began, and selects everything in between.</param>
+    public void Navigate(int deltaRow, int deltaColumn, bool extend = false)
     {
         CellPosition current = SelectedCell ?? new CellPosition(0, 0);
         int row = current.Row;
@@ -2246,7 +2264,7 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         row = Math.Clamp(row, 0, Sheet.RowCount - 1);
         col = Math.Clamp(col, 0, Sheet.ColumnCount - 1);
         if (!Sheet.IsRowHidden(row) && !Sheet.IsColumnHidden(col))
-            SelectCell(new CellPosition(row, col));
+            SelectCell(new CellPosition(row, col), extend);
     }
 
     private bool IsDoubleClick(BPoint point)

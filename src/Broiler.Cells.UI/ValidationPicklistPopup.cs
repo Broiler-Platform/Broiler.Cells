@@ -31,9 +31,10 @@ public sealed class ValidationPicklistPopup : UiElement
     private int _selectedIndex = -1;
     private int _targetRow;
     private int _targetCol;
-    private bool _isVisible;
+    private int _firstVisible;
     private BRect _anchorRect;
 
+    private bool _isVisible => Visibility == UiVisibility.Visible;
     public bool IsPopupVisible => _isVisible;
     public IReadOnlyList<string> Items => _items;
     public int TargetRow => _targetRow;
@@ -45,8 +46,9 @@ public sealed class ValidationPicklistPopup : UiElement
 
     public ValidationPicklistPopup()
     {
-        AccessibleName = "Validation Picklist";
+        AccessibleName = "Allowed values";
         Focusable = true;
+        Visibility = UiVisibility.Collapsed;
     }
 
     public void Show(int row, int col, IReadOnlyList<string> items, BRect anchorRect, string? currentValue = null)
@@ -56,7 +58,8 @@ public sealed class ValidationPicklistPopup : UiElement
         _items = items ?? [];
         _anchorRect = anchorRect;
         _selectedIndex = -1;
-        _hoveredIndex = -1;
+        _hoveredIndex = 0;
+        _firstVisible = 0;
 
         if (currentValue is not null)
         {
@@ -71,8 +74,24 @@ public sealed class ValidationPicklistPopup : UiElement
             }
         }
 
-        _isVisible = true;
+        Visibility = UiVisibility.Visible;
         Invalidate(UiInvalidationKind.Measure | UiInvalidationKind.Arrange | UiInvalidationKind.Render);
+        Highlight(_hoveredIndex);
+        Focus();
+    }
+
+    private int VisibleItems => Bounds.Height > 6 ? Math.Max(1, (int)((Bounds.Height - 6) / ItemHeight)) : Math.Max(1, (int)((MaxPopupHeight - 6) / ItemHeight));
+
+    /// <summary>Moves the highlight, scrolls it into view and says what it is on.</summary>
+    private void Highlight(int index)
+    {
+        if (_items.Count == 0)
+            return;
+
+        _hoveredIndex = Math.Clamp(index, 0, _items.Count - 1);
+        _firstVisible = Math.Clamp(_firstVisible, Math.Max(0, _hoveredIndex - VisibleItems + 1), _hoveredIndex);
+        AccessibleName = $"Allowed values: {_items[_hoveredIndex]}, {_hoveredIndex + 1} of {_items.Count}";
+        InvalidateRender();
     }
 
     public void Hide()
@@ -80,7 +99,7 @@ public sealed class ValidationPicklistPopup : UiElement
         if (!_isVisible)
             return;
 
-        _isVisible = false;
+        Visibility = UiVisibility.Collapsed;
         Invalidate(UiInvalidationKind.Measure | UiInvalidationKind.Arrange | UiInvalidationKind.Render);
         Closed?.Invoke();
     }
@@ -94,6 +113,9 @@ public sealed class ValidationPicklistPopup : UiElement
             ItemSelected?.Invoke(_targetRow, _targetCol, chosen);
         }
     }
+
+    /// <summary>Follows the cell when the sheet scrolled or the window changed its size.</summary>
+    internal void MoveTo(BRect anchor) => _anchorRect = anchor;
 
     public BRect ComputeDesiredBounds(double viewWidth, double viewHeight)
     {
@@ -109,16 +131,7 @@ public sealed class ValidationPicklistPopup : UiElement
 
         double width = Math.Clamp(Math.Max(_anchorRect.Width, maxTextW + 24), MinPopupWidth, MaxPopupWidth);
         double height = Math.Min(MaxPopupHeight, _items.Count * ItemHeight + 6);
-
-        double x = _anchorRect.Left;
-        if (x + width > viewWidth)
-            x = Math.Max(0, viewWidth - width - 4);
-
-        double y = _anchorRect.Bottom + 1;
-        if (y + height > viewHeight && _anchorRect.Top - height >= 0)
-            y = _anchorRect.Top - height - 1;
-
-        return new BRect(x, y, width, height);
+        return AnchoredPlacement.Place(_anchorRect, new BSize(width, height), new BRect(0, 0, viewWidth, viewHeight), ItemHeight + 6);
     }
 
     protected override bool OnInput(UiInputEvent input)
@@ -129,11 +142,15 @@ public sealed class ValidationPicklistPopup : UiElement
         if (input.Kind == UiInputEventKind.PointerMove)
         {
             int idx = GetIndexAt(input.Position.Y);
-            if (idx != _hoveredIndex)
-            {
-                _hoveredIndex = idx;
-                InvalidateRender();
-            }
+            if (idx >= 0 && idx != _hoveredIndex)
+                Highlight(idx);
+            return true;
+        }
+
+        if (input.Kind == UiInputEventKind.PointerWheel)
+        {
+            _firstVisible = Math.Clamp(_firstVisible - (int)Math.Round(input.WheelDeltaNotches * 3), 0, Math.Max(0, _items.Count - VisibleItems));
+            InvalidateRender();
             return true;
         }
 
@@ -167,14 +184,12 @@ public sealed class ValidationPicklistPopup : UiElement
             }
             if (input.NativeKeyCode == 38 || string.Equals(input.KeyName, "Up", StringComparison.OrdinalIgnoreCase))
             {
-                _hoveredIndex = Math.Max(0, (_hoveredIndex <= 0 ? _items.Count - 1 : _hoveredIndex - 1));
-                InvalidateRender();
+                Highlight(_hoveredIndex <= 0 ? _items.Count - 1 : _hoveredIndex - 1);
                 return true;
             }
             if (input.NativeKeyCode == 40 || string.Equals(input.KeyName, "Down", StringComparison.OrdinalIgnoreCase))
             {
-                _hoveredIndex = Math.Min(_items.Count - 1, (_hoveredIndex >= _items.Count - 1 ? 0 : _hoveredIndex + 1));
-                InvalidateRender();
+                Highlight(_hoveredIndex >= _items.Count - 1 ? 0 : _hoveredIndex + 1);
                 return true;
             }
             if (input.NativeKeyCode == 13 || string.Equals(input.KeyName, "Enter", StringComparison.OrdinalIgnoreCase))
@@ -194,7 +209,7 @@ public sealed class ValidationPicklistPopup : UiElement
     {
         double localY = y - Bounds.Y - 3;
         if (localY < 0) return -1;
-        int idx = (int)(localY / ItemHeight);
+        int idx = _firstVisible + (int)(localY / ItemHeight);
         return (idx >= 0 && idx < _items.Count) ? idx : -1;
     }
 
@@ -213,7 +228,7 @@ public sealed class ValidationPicklistPopup : UiElement
         list.StrokeRect(Bounds, CellsPalette.WindowBorder, 1);
 
         double curY = Bounds.Y + 3;
-        for (int i = 0; i < _items.Count; i++)
+        for (int i = _firstVisible; i < _items.Count; i++)
         {
             if (curY + ItemHeight > Bounds.Bottom)
                 break;
