@@ -9,17 +9,18 @@ This record belongs to the [UI/UX roadmap](ui-ux-roadmap.md). It says what was c
 | | |
 |---|---|
 | Baseline | `12735e5`, built in Release: no warnings, 393 tests, all passed |
-| Candidate | The branch that contains this file: no warnings, 1029 tests, all passed |
+| Candidate | The branch that contains this file: no warnings, 1050 tests, all passed |
 | System | Ubuntu 24.04 container, .NET SDK 10.0.116, no Windows desktop |
 | Interface | The complete shared application, laid out and painted by the toolkit's software renderer at 1000 × 400 and eight other sizes, down to 667 × 267, which is the launch size at 150% scaling |
 | Input | Keys and clicks through the adapter that the Windows host uses. A key arrives by number, is followed by its character, and is released |
 | Focus | Read from `WindowsAutomationBridge`, the class that answers Windows UI Automation, inside the test process |
+| Random use | `RandomUseTests` presses, types and clicks 15,000 times at random. Nothing may crash, the focus stays visible, undo and redo lead back exactly, and files lose nothing without a note. It runs on request |
 | Browser | The published WebAssembly build in Chromium |
 | Linux | The program on a virtual X11 display with Mesa |
 
 The pictures show the same steps before and after, at 1000 × 400 and 100% scaling, with the font of the container. Segoe UI on Windows is a little narrower.
 
-`CellsStage` in the test project is the tool behind all of this. It starts the whole application without a native window, so each check below can be repeated with `dotnet test Broiler.Cells.Tests.slnx -c Release`.
+`CellsStage` in the test project is the tool behind all of this. It starts the whole application without a native window, so each check below can be repeated with `dotnet test --solution Broiler.Cells.Tests.slnx -c Release`.
 
 To make sure that the tests notice the original problems, each of the 13 findings was put back on purpose, one at a time. The tests failed every time.
 
@@ -134,6 +135,10 @@ Fixed:
 - Column widths and row heights were shared between worksheets and not saved. After hiding or grouping a column, the others came back narrower.
 - XLSX files lost links to places without a worksheet name, and all workbook files lost links to worksheets with a space in their name.
 - One invisible control character, as in text copied from Word, kept a workbook from being saved as XLSX or ODS.
+- Grouping rows or columns up to the edge of the sheet ended the application.
+- Pasting, filling and formatting wrote into cells under a merged range. Nobody saw it there, and files dropped it.
+- Rules took limits that cannot work, such as `=B2`, and counted them as zero. Opened rules with references refused valid entries.
+- One hidden row closed its whole group after reopening.
 - Opened dates ignored their format, and the formula bar showed the number behind them. `TRUE` and `FALSE` in formulas became errors in ODS files.
 - Ctrl with B, C, I, M, N, O, P, S, U, V, W or X did nothing on Windows, where keys arrive by number. Shift+F2 and Shift+Alt with an arrow key never reached their commands while the sheet had the focus. F9 was announced but missing.
 - On Linux the equals sign counted as Enter, so `=IF(A1=1,2,3)` ended too early. On Android the letter R on a hardware keyboard counted as Delete.
@@ -141,6 +146,7 @@ Fixed:
 
 Not changed, because they are outside this roadmap:
 
+- A custom validation formula other than `TRUE` or `FALSE` is kept in the file but not checked. Applying one says so.
 - A formula cycle that runs over several worksheets shows an old value instead of an error.
 - On a phone-sized screen the menu bar is wider than the window, so Window and Help are out of reach of a finger.
 - Windows can end the program when the user signs out, without a question about unsaved work.

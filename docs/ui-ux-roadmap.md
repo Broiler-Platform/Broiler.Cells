@@ -167,7 +167,7 @@ These are planning estimates for one engineer familiar with the codebase, includ
 
 ```powershell
 dotnet build Broiler.Windows.Cells.slnx -c Release
-dotnet test Broiler.Cells.Tests.slnx -c Release
+dotnet test --solution Broiler.Cells.Tests.slnx -c Release
 dotnet run --project src/Broiler.Cells.Windows -c Release --no-build
 ```
 

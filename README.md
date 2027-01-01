@@ -56,7 +56,7 @@ dotnet build Broiler.Android.Cells.slnx -c Release
 dotnet publish src/Broiler.Cells.WebAssembly/Broiler.Cells.WebAssembly.csproj -c Release
 
 # Tests
-dotnet test Broiler.Cells.Tests.slnx -c Release
+dotnet test --solution Broiler.Cells.Tests.slnx -c Release
 ```
 
 ## Reusable grid
