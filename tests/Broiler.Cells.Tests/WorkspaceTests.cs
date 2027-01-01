@@ -98,6 +98,48 @@ public sealed class WorkspaceTests
         });
     }
 
+    /// <summary>On a phone, the keyboard takes the lower part of the window as soon as a cell is being edited.</summary>
+    [Theory]
+    [InlineData("A18")]
+    [InlineData("C3")]
+    public void TheEditedCellStaysInSightWhenTheKeyboardAppears(string cell)
+    {
+        using var stage = new CellsStage(new SheetModel(100, 20), 411, 840, compactMode: true);
+        stage.DoubleClick(stage.CellPoint(cell));
+        Assert.True(stage.View.CellControl.IsEditing);
+        stage.Resize(411, 520);
+        var editor = stage.Session.FocusedElement!.GetVisibleBounds();
+        Assert.True(editor.Height >= 20 && editor.Bottom <= 520, $"The editor is at {editor}.");
+        stage.Type("x");
+        stage.Press("Enter");
+        Assert.Equal("x", stage.Sheet[CellsFixtures.Range(cell).StartRow, CellsFixtures.Range(cell).StartCol]);
+    }
+
+    /// <summary>A phone has no Enter key. Its on-screen keyboard sends a line break as text.</summary>
+    [Fact]
+    public void EnterOnAnOnScreenKeyboardWorksLikeTheKey()
+    {
+        using var stage = new CellsStage(width: 411, height: 840, compactMode: true);
+        stage.Select("C3");
+        stage.Type("hello\n");
+        Assert.False(stage.View.CellControl.IsEditing);
+        Assert.Equal("hello", stage.Sheet[2, 2]);
+
+        stage.Press("Ctrl+F");
+        stage.Type("Pens\n");
+        Assert.Equal("A3", stage.View.AddressText);
+        stage.Press("Escape");
+
+        // With a hardware keyboard the same text follows the key, and must not count twice.
+        stage.Select("D4");
+        stage.Type("x");
+        stage.PressNamed("Enter", 66, text: "\n");
+        Assert.Equal("x", stage.Sheet[3, 3]);
+
+        stage.Press("Ctrl+Z");
+        Assert.Equal(("", "hello"), (stage.Sheet[3, 3], stage.Sheet[2, 2]));
+    }
+
     [Fact]
     public void TheSheetSaysWhichCellIsActive()
     {

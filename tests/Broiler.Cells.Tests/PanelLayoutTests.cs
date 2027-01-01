@@ -2,6 +2,7 @@ using Broiler.Cells.Core;
 using Broiler.Graphics.Geometry;
 using Broiler.UI;
 using Broiler.UI.ComboBox.Standard;
+using Broiler.UI.Edit.Standard;
 using Broiler.UI.ScrollView.Standard;
 using Xunit;
 using static Broiler.Cells.Tests.CellsFixtures;
@@ -90,6 +91,22 @@ public sealed class PanelLayoutTests
             double menu = stage.View.Menu.Bounds.Bottom;
             AssertInside(panel.Bounds, new BRect(0, menu, width, height - menu), name);
             Assert.All(ControlsIn(panel).Where(c => c.Parent == panel), c => AssertInside(c.Bounds, panel.Bounds, $"{name}: {c.AccessibleName}"));
+        }
+    }
+
+    /// <summary>The keyboard of a phone appears with the focus on a field, and takes a third of the window or more.</summary>
+    [Theory, MemberData(nameof(Panels))]
+    public void TheFieldWithTheFocusStaysInSightWhenTheKeyboardAppears(string name)
+    {
+        using var stage = Open(name, 390, 800, out var panel);
+        foreach (var field in CellsStage.Descendants(panel).OfType<StandardEdit>().Where(CellsStage.IsShown).ToArray())
+        {
+            field.Focus();
+            stage.Frame();
+            stage.Resize(390, 440);
+            var visible = field.GetVisibleBounds();
+            Assert.True(visible.Height >= field.Bounds.Height - 1 && visible.Bottom <= 440, $"{name}: {field.AccessibleName} is at {field.Bounds}, visible {visible}.");
+            stage.Resize(390, 800);
         }
     }
 

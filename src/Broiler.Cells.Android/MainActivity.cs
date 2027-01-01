@@ -6,6 +6,7 @@ using Android.Content.PM;
 using Android.OS;
 using Android.Views;
 using Android.Widget;
+using Android.Window;
 using Broiler.Cells.Core;
 using Broiler.Cells.UI;
 using Broiler.Hosting.Android;
@@ -61,11 +62,15 @@ public sealed class MainActivity : Activity
         _view.DispatchInput = input => _app.Dispatch(input);
         _view.GetSession = () => _app.Session;
 
-        var content = new AndroidInsetLayout(this);
+        var content = new CellsInsetLayout(this);
         content.AddView(_view, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MatchParent,
             ViewGroup.LayoutParams.MatchParent));
         SetContentView(content);
+
+        // Android 16 no longer calls OnBackPressed. Earlier systems do, and ignore this.
+        if (Build.VERSION.SdkInt >= BuildVersionCodes.Tiramisu)
+            OnBackInvokedDispatcher.RegisterOnBackInvokedCallback(IOnBackInvokedDispatcher.PriorityDefault, new BackCallback(GoBack));
     }
 
     protected override void OnResume()
@@ -98,12 +103,19 @@ public sealed class MainActivity : Activity
         return base.DispatchKeyEvent(e);
     }
 
+    public override void OnBackPressed() => GoBack();
+
     // Back closes a dialog or panel first, and asks about unsaved work before it ends the activity.
-    public override void OnBackPressed()
+    private void GoBack()
     {
         if (_app is null)
             Finish();
         else
             _app.GoBack();
+    }
+
+    private sealed class BackCallback(Action goBack) : Java.Lang.Object, IOnBackInvokedCallback
+    {
+        public void OnBackInvoked() => goBack();
     }
 }

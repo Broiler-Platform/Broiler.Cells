@@ -105,14 +105,19 @@ internal sealed class CellsStage : IDisposable
     }
 
     /// <summary>Presses a key the way another system reports it: by name, with a number of its own.</summary>
-    public void PressNamed(string name, int number, KeyboardModifierState modifiers = KeyboardModifierState.None)
+    public void PressNamed(string name, int number, KeyboardModifierState modifiers = KeyboardModifierState.None, string text = "")
     {
         var header = new InputEventHeader(InputDeviceId.FromOpaqueValue("cells-stage"), new InputTimestamp(0, 1000, "cells-stage"), 1);
-        foreach (var transition in new[] { KeyboardKeyTransition.Down, KeyboardKeyTransition.Up })
+        void Send(KeyboardKeyTransition transition) =>
             Dispatch(UiInputEvent.FromKeyboardKey(new KeyboardKeyEvent(header, KeyboardKey.FromName(name), transition, modifiers, number, 0, 1, false, false)));
+        Send(KeyboardKeyTransition.Down);
+        foreach (char character in text)
+            Dispatch(_input.FromText(new BTextInputEventArgs(character)));
+        Send(KeyboardKeyTransition.Up);
         Frame();
     }
 
+    /// <summary>Types characters. A line break alone is what the Enter key of an on-screen keyboard sends.</summary>
     public void Type(string text)
     {
         foreach (char character in text)

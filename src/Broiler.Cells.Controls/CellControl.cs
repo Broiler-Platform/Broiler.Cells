@@ -350,8 +350,8 @@ public sealed class CellControl : UiElement, IStandardThemedControl
 
         double viewX = _scroll.HorizontalOffset;
         double viewY = _scroll.VerticalOffset;
-        double viewWidth = _scroll.Bounds.Width > 0 ? _scroll.Bounds.Width : 600;
-        double viewHeight = _scroll.Bounds.Height > 0 ? _scroll.Bounds.Height : 400;
+        double viewWidth = _scroll.ViewportSize.Width > 0 ? _scroll.ViewportSize.Width : 600; // Without the scrollbars.
+        double viewHeight = _scroll.ViewportSize.Height > 0 ? _scroll.ViewportSize.Height : 400;
 
         int frozenCols = Math.Max(_grid.Sheet.FrozenColumns, _grid.Sheet.SplitColumns);
         double frozenWidth = 0;
@@ -454,14 +454,31 @@ public sealed class CellControl : UiElement, IStandardThemedControl
             _corner.Arrange(new BRect(finalRect.X, finalRect.Y, RowHeaderWidth, ColumnHeaderHeight));
             _columnHeaders.Arrange(new BRect(finalRect.X + RowHeaderWidth, finalRect.Y, contentWidth, ColumnHeaderHeight));
             _rowHeaders.Arrange(new BRect(finalRect.X, finalRect.Y + ColumnHeaderHeight, RowHeaderWidth, contentHeight));
-            _scroll.Arrange(new BRect(finalRect.X + RowHeaderWidth, finalRect.Y + ColumnHeaderHeight, contentWidth, contentHeight));
+            ArrangeCells(new BRect(finalRect.X + RowHeaderWidth, finalRect.Y + ColumnHeaderHeight, contentWidth, contentHeight));
         }
         else
         {
             _corner.Arrange(BRect.Empty);
             _columnHeaders.Arrange(BRect.Empty);
             _rowHeaders.Arrange(BRect.Empty);
-            _scroll.Arrange(finalRect);
+            ArrangeCells(finalRect);
+        }
+    }
+
+    /// <summary>
+    /// Places the cells. When there is less room than before, for example because the keyboard of a phone appears, the active
+    /// cell stays in sight if it was.
+    /// </summary>
+    private void ArrangeCells(BRect bounds)
+    {
+        var before = _scroll.Bounds;
+        var active = (bounds.Height < before.Height || bounds.Width < before.Width) && SelectedCell is { } cell
+            && !_grid.CellBounds(cell.Row, cell.Column).Intersect(before).IsEmpty ? SelectedCell : null;
+        _scroll.Arrange(bounds);
+        if (active is { } position)
+        {
+            ScrollCellIntoView(position);
+            _scroll.Arrange(bounds);
         }
     }
 

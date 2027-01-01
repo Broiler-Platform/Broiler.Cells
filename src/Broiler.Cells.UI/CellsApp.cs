@@ -5,6 +5,8 @@ using Broiler.Graphics;
 using Broiler.Graphics.Geometry;
 using Broiler.Graphics.RenderList;
 using Broiler.Graphics.Text;
+using Broiler.Input.Keyboard;
+using Broiler.Input.Text;
 using Broiler.UI;
 using Broiler.UI.Standard;
 using Broiler.UI.Toolbar.Standard;
@@ -95,6 +97,8 @@ public sealed class CellsApp : IDisposable
         _view.CellControl.Grid.Focus();
     }
 
+    private bool _isEnterDown;
+
     public UiSession Session => _session;
     public CellsView View => _view;
     public StandardWindow RootWindow => _rootWindow;
@@ -120,10 +124,31 @@ public sealed class CellsApp : IDisposable
     public bool Dispatch(UiInputEvent input)
     {
         input = CellsKeys.WithWindowsNumber(input);
+        if (input.Kind == UiInputEventKind.KeyboardKey && CellsKeys.Is(input, CellsKeys.Enter, "Enter"))
+            _isEnterDown = CellsKeys.IsPress(input);
+        else if (input is { Kind: UiInputEventKind.TextInput, Text: "\n" })
+            return _isEnterDown ? Dispatch(EnterText(input)) : PressEnter(input);
+
         bool handled = _session.DispatchInput(input) || CellsView.MoveFocusInDialog(_session, input);
         UpdateTooltip(input);
         return handled;
     }
+
+    /// <summary>
+    /// Presses the key for a line break that came without one, which is how the on-screen keyboard of a phone sends Enter.
+    /// </summary>
+    private bool PressEnter(UiInputEvent text)
+    {
+        UiInputEvent Key(KeyboardKeyTransition transition) => UiInputEvent.FromKeyboardKey(new KeyboardKeyEvent(text.Header, KeyboardKey.FromName("Enter"),
+            transition, KeyboardModifierState.None, CellsKeys.Enter, ScanCode: 0, RepeatCount: 1, IsExtended: false, WasDown: false, Source: text.Source));
+
+        bool handled = Dispatch(Key(KeyboardKeyTransition.Down));
+        handled |= Dispatch(text);
+        return Dispatch(Key(KeyboardKeyTransition.Up)) || handled;
+    }
+
+    /// <summary>The character that Windows adds to the Enter key, and that the controls therefore expect.</summary>
+    private static UiInputEvent EnterText(UiInputEvent text) => UiInputEvent.FromTextInput(new TextInputEvent(text.Header, "\r", text.Source));
 
     public void AnimationTick()
     {
