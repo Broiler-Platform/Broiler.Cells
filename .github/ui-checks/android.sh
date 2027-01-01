@@ -58,11 +58,11 @@ adb shell settings put system user_rotation 0; sleep 2
 adb shell am force-stop org.broiler.cells; adb shell wm size 720x1280; adb shell wm density 320; sleep 3
 start; measure; shot 17-small
 tap 332 14; key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_ENTER; shot 18-small-sort
-echo "--- errors"; adb logcat -d | grep -E "AndroidRuntime|FATAL|mono-rt|DOTNET|Broiler" | tail -30
+echo "--- errors"; adb logcat -d | grep -E "FATAL|mono-rt|DOTNET|OnBackInvoked" | tail -15
 adb emu kill > /dev/null 2>&1
 
 # The pictures as text, for readers who only have the log.
-sudo apt-get install -y -qq imagemagick > /dev/null 2>&1
+sudo apt-get update -qq > /dev/null 2>&1; sudo apt-get install -y -qq imagemagick 2>&1 | tail -2
 for file in "$out"/*.png; do
   convert "$file" -resize 45% -colors 48 "png8:$file.small" && echo "PICTURE $(basename "$file")" && base64 -w 4000 "$file.small" | sed 's/^/DATA /'
   rm -f "$file.small"
