@@ -314,7 +314,7 @@ public partial class CellsView : UiElement
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
         _cellControl.Grid.EntryMode = mode;
         _entryMode.Show(mode);
-        SetStatus(mode == CellEntryMode.Formula ? "Formula entry: begin with =. Supported same-worksheet formulas calculate automatically." : "Cell entry mode: " + mode);
+        SetStatus(mode == CellEntryMode.Formula ? "Formula entry: begin with =. Supported formulas calculate automatically." : "Cell entry mode: " + mode);
     }
 
     /// <summary>The list of entry modes, with the active one selected.</summary>

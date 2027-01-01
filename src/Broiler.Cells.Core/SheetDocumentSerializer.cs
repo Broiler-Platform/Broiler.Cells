@@ -156,7 +156,7 @@ public static class SheetDocumentSerializer
         // What was just read is the saved state, and there is nothing to undo yet.
         editing.History.Reset();
         var sheet = editing.SelectedSheet.Sheet;
-        sheet.ImportNotice = $"Basic import: editing {editing.SelectedSheet.Name} (first of {workbook.Sheets.Count} worksheets). Supported same-worksheet formulas recalculate; unsupported formulas show errors. Use Save As."
+        sheet.ImportNotice = $"Basic import: editing {editing.SelectedSheet.Name} (first of {workbook.Sheets.Count} worksheets). Supported formulas recalculate; unsupported formulas show errors. Use Save As."
             + (diagnostics.Count > 0 ? " " + string.Join("; ", diagnostics.Select(d => d.Code + ": " + d.Message)) : string.Empty);
         return sheet;
     }

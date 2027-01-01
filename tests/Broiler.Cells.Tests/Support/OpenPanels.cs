@@ -16,8 +16,11 @@ internal static class OpenPanels
 {
     public static readonly string[] PanelNames = ["validation", "comparison", "conditional format", "between", "sort", "filter", "note", "link", "find", "replace", "message", "alert"];
 
-    /// <summary>The launch size on Windows, a taller one, both sides of the two layout widths, a low window and a phone.</summary>
-    public static readonly (double Width, double Height)[] Sizes = [(1000, 400), (1000, 700), (761, 400), (759, 400), (701, 400), (699, 400), (640, 300), (390, 640)];
+    /// <summary>
+    /// The launch size on Windows, a taller one, both sides of the two layout widths, a low window, a phone, and what the
+    /// launch size in pixels leaves on a display with 150% scaling.
+    /// </summary>
+    public static readonly (double Width, double Height)[] Sizes = [(1000, 400), (1000, 700), (761, 400), (759, 400), (701, 400), (699, 400), (640, 300), (390, 640), (667, 267)];
 
     public static CellsStage Open(string name, double width, double height, out UiElement panel)
     {

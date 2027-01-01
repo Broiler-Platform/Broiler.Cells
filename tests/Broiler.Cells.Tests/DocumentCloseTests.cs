@@ -1,5 +1,8 @@
 using Broiler.Cells.Core;
 using Broiler.Cells.UI;
+using Broiler.Graphics.Geometry;
+using Broiler.UI.Standard;
+using Broiler.UI.Window.Standard;
 using Xunit;
 
 namespace Broiler.Cells.Tests;
@@ -303,6 +306,40 @@ public sealed class DocumentCloseTests
         WaitFor(() => writes.Count == 2);
         writes[1].SetResult();
         WaitFor(() => stage.View.StatusText.StartsWith("Saved", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ASaveIsSettledOnTheThreadOfTheInterface()
+    {
+        // The Windows host runs posted work between window messages. Until then, nothing may look saved.
+        using var file = new TemporaryFile("book.xlsx");
+        var dispatcher = new StandardQueuedUiDispatcher();
+        var host = new CellsUiHost(() => new BSize(1000, 400), () => 1, () => { }, _ => { });
+        using var session = new StandardUiSessionBuilder().WithDispatcher(dispatcher).Build(host);
+        var window = new StandardWindow();
+        var view = new CellsView(CellsSample.Create()) { OwnerWindow = window };
+        window.AddChild(view);
+        session.AddRoot(window);
+        int exits = 0;
+        view.ExitRequested += (_, _) => exits++;
+
+        view.Save(file.Path);
+        view.CellControl.Sheet.SetInput(3, 3, "new");
+        var write = new TaskCompletionSource();
+        view.DocumentWriter = (_, _) => write.Task;
+        view.SaveDocument();
+        view.ExitApplication();
+        Assert.Equal(0, exits);
+
+        write.SetResult();
+        WaitFor(() => dispatcher.HasPendingWork);
+        Assert.True(view.IsModified);
+        Assert.Equal(0, exits);
+
+        // The save and the exit that waited for it follow in order, here on this thread.
+        dispatcher.Drain();
+        Assert.False(view.IsModified);
+        Assert.Equal(1, exits);
     }
 
     [Fact]

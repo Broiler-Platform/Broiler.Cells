@@ -84,7 +84,7 @@ internal static partial class BrowserCellsApp
             _app.View.SetDocument(sheet); AttachSheet(sheet);
             _app.CellControl.SelectCell(new CellPosition(0, 0)); _app.CellEditLine.CancelEdit(); _app.CellControl.Grid.Focus();
             _name = Path.GetFileName(fileName.Replace('\\', '/')); _generation++; _revision++; _modified = false;
-            BrowserInterop.ReportOperation("Opened", $"Opened {_name}: {sheet.RowCount} rows × {sheet.ColumnCount} columns. Typed values and basic number formats are supported; supported same-worksheet formulas calculate automatically. {sheet.ImportNotice}");
+            BrowserInterop.ReportOperation("Opened", $"Opened {_name}: {sheet.RowCount} rows × {sheet.ColumnCount} columns. Typed values and basic number formats are supported; supported formulas calculate automatically. {sheet.ImportNotice}");
         } catch (Exception error) when (error is not OutOfMemoryException) {
             BrowserInterop.ReportOperation("Failed", "Open failed; current sheet retained. " + error.Message);
         }
