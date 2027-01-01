@@ -351,46 +351,46 @@ public static class CellSearchEngine
     /// <summary>
     /// Replaces the match in the specified cell with the replacement text.
     /// </summary>
+    /// <remarks>
+    /// A match in the result of a formula is left alone unless formulas are searched, because there is nothing to
+    /// write it to. Text never turns into a formula: a replacement that begins with = stays literal unless the cell
+    /// already held a formula.
+    /// </remarks>
+    /// <returns>Whether the cell changed.</returns>
     public static bool Replace(SheetModel sheet, CellPosition position, CellSearchOptions options)
     {
         ArgumentNullException.ThrowIfNull(sheet);
         ArgumentNullException.ThrowIfNull(options);
 
-        if (string.IsNullOrEmpty(options.SearchText))
+        if (string.IsNullOrEmpty(options.SearchText) || options.SearchNotes)
             return false;
 
         if (!IsMatch(sheet, position.Row, position.Column, options, out _, out _))
             return false;
 
-        string target;
-        if (options.SearchFormulas)
-        {
-            target = sheet.GetContent(position.Row, position.Column).Formula ?? sheet.GetEditText(position.Row, position.Column);
-        }
-        else
-        {
-            target = sheet.GetEditText(position.Row, position.Column);
-        }
+        var content = sheet.GetContent(position.Row, position.Column);
+        if (content.Formula is not null && !options.SearchFormulas)
+            return false;
 
-        string replacement;
+        string target = content.Formula ?? content.Input;
         var comparison = options.MatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        string replacement = options.MatchEntireCell
+            ? options.ReplaceText ?? string.Empty
+            : target.Replace(options.SearchText, options.ReplaceText ?? string.Empty, comparison);
+        if (string.Equals(replacement, target, StringComparison.Ordinal))
+            return false;
 
-        if (options.MatchEntireCell)
-        {
-            replacement = options.ReplaceText ?? string.Empty;
-        }
+        bool isFormula = replacement.Length > 1 && replacement[0] == '=';
+        if (isFormula && content.Formula is null)
+            sheet[position.Row, position.Column] = replacement;
         else
-        {
-            replacement = target.Replace(options.SearchText, options.ReplaceText ?? string.Empty, comparison);
-        }
-
-        var mode = (options.SearchFormulas || replacement.StartsWith('=')) ? CellEntryMode.Formula : CellEntryMode.Auto;
-        sheet.SetInput(position.Row, position.Column, replacement, mode);
+            sheet.SetInput(position.Row, position.Column, replacement,
+                isFormula ? CellEntryMode.Formula : content.NumberFormat == "@" ? CellEntryMode.Text : CellEntryMode.Auto);
         return true;
     }
 
     /// <summary>
-    /// Replaces all matches in the worksheet and recalculates the sheet.
+    /// Replaces all matches in the worksheet, as one operation.
     /// Returns the number of cells modified.
     /// </summary>
     public static int ReplaceAll(SheetModel sheet, CellSearchOptions options)
@@ -406,17 +406,13 @@ public static class CellSearchEngine
             return 0;
 
         int count = 0;
-        foreach (var match in matches)
+        using (sheet.BeginChange("Replace all"))
         {
-            if (Replace(sheet, match.Position, options))
+            foreach (var match in matches)
             {
-                count++;
+                if (Replace(sheet, match.Position, options))
+                    count++;
             }
-        }
-
-        if (count > 0)
-        {
-            sheet.Recalculate();
         }
 
         return count;
@@ -435,9 +431,10 @@ public static class CellSearchEngine
             return 0;
 
         int total = 0;
-        foreach (var worksheet in workbook.Sheets)
+        using (workbook.BeginChange("Replace all"))
         {
-            total += ReplaceAll(worksheet.Sheet, options);
+            foreach (var worksheet in workbook.Sheets)
+                total += ReplaceAll(worksheet.Sheet, options);
         }
 
         return total;

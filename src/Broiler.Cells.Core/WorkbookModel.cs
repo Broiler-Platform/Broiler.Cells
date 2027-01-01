@@ -7,14 +7,32 @@ public sealed class WorkbookModel
     public IReadOnlyList<WorksheetModel> Sheets => _sheets;
     public int SelectedIndex { get; private set; }
     public WorksheetModel SelectedSheet => _sheets[SelectedIndex];
+
+    /// <summary>Raised once per operation that changed any cell, rule, size, style or worksheet.</summary>
     public event EventHandler? Changed;
     public event EventHandler? SelectionChanged;
     public event EventHandler? StructureChanged;
 
+    /// <summary>Raised when <see cref="IsModified"/> becomes true or false.</summary>
+    public event EventHandler? ModifiedChanged;
+
     public WorkbookModel(SheetModel initial, string name = "Sheet1")
     {
+        History = new WorkbookHistory(this);
         AddCore(initial, name);
     }
+
+    /// <summary>The operations that can be undone and redone, and the revision that was last saved.</summary>
+    public WorkbookHistory History { get; }
+
+    /// <summary>
+    /// Whether anything that belongs to the document differs from the last save. Selecting, scrolling and
+    /// recalculating do not count.
+    /// </summary>
+    public bool IsModified => History.IsModified;
+
+    /// <summary>Starts one undoable operation that may span several worksheets. Dispose the result to end it.</summary>
+    public WorkbookChange BeginChange(string label, object? mergeKey = null) => History.Begin(label, mergeKey);
 
     private WorksheetModel AddCore(SheetModel sheet, string name)
     {
@@ -26,18 +44,69 @@ public sealed class WorkbookModel
         var entry = new WorksheetModel(name.Trim(), sheet);
         _sheets.Add(entry);
         sheet.Workbook = this;
-        sheet.Changed += OnCellChanged;
         return entry;
     }
 
-    private void OnCellChanged(object? sender, EventArgs args)
+    /// <summary>Calculates the worksheets that may refer to one of the changed sheets.</summary>
+    internal void RecalculateDependents(IReadOnlyCollection<SheetModel> changed)
     {
         foreach (var entry in _sheets)
         {
-            if (!ReferenceEquals(entry.Sheet, sender))
+            if (changed.Any(sheet => !ReferenceEquals(sheet, entry.Sheet)))
                 entry.Sheet.Recalculate();
         }
-        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    internal void RecalculateAll()
+    {
+        foreach (var entry in _sheets)
+            entry.Sheet.Recalculate();
+    }
+
+    internal void RaiseEvents(WorkbookEvents events)
+    {
+        if (events.HasFlag(WorkbookEvents.Structure)) StructureChanged?.Invoke(this, EventArgs.Empty);
+        if (events.HasFlag(WorkbookEvents.Contents)) Changed?.Invoke(this, EventArgs.Empty);
+        if (events.HasFlag(WorkbookEvents.Selection)) SelectionChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    internal void RaiseModifiedChanged() => ModifiedChanged?.Invoke(this, EventArgs.Empty);
+
+    internal bool Contains(string worksheetId) => _sheets.Exists(s => s.Id == worksheetId);
+
+    internal string? FindId(SheetModel sheet) => _sheets.Find(s => ReferenceEquals(s.Sheet, sheet))?.Id;
+
+    /// <summary>Selects a worksheet without raising an event. Returns whether the selection moved.</summary>
+    internal bool SelectQuietly(string worksheetId)
+    {
+        int index = _sheets.FindIndex(s => s.Id == worksheetId);
+        if (index < 0 || index == SelectedIndex)
+            return false;
+        SelectedIndex = index;
+        return true;
+    }
+
+    internal WorkbookStructure CaptureStructure() => new([.. _sheets], [.. _sheets.Select(s => s.Name)], SelectedSheet.Id);
+
+    /// <summary>
+    /// Puts worksheets back with the identity, order and names they had. A worksheet keeps its model while it is only
+    /// in the history, so its contents return with it.
+    /// </summary>
+    internal WorkbookEvents RestoreStructure(WorkbookStructure structure)
+    {
+        var shown = SelectedSheet;
+        foreach (var removed in _sheets.Except(structure.Sheets))
+            removed.Sheet.Workbook = null;
+        _sheets.Clear();
+        for (int i = 0; i < structure.Sheets.Length; i++)
+        {
+            structure.Sheets[i].Name = structure.Names[i];
+            structure.Sheets[i].Sheet.Workbook = this;
+            _sheets.Add(structure.Sheets[i]);
+        }
+
+        SelectedIndex = Math.Max(0, _sheets.FindIndex(s => s.Id == structure.SelectedId));
+        return WorkbookEvents.Structure | (shown == SelectedSheet ? WorkbookEvents.None : WorkbookEvents.Selection);
     }
 
     public bool TryGetSheet(string name, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out SheetModel? sheet)
@@ -63,20 +132,33 @@ public sealed class WorkbookModel
             int number = 1;
             do { name = "Sheet" + number++; } while (_sheets.Any(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase)));
         }
-        var added = AddCore(sheet ?? new SheetModel(), name);
-        StructureChanged?.Invoke(this, EventArgs.Empty);
-        Changed?.Invoke(this, EventArgs.Empty);
-        Select(_sheets.Count - 1);
+        WorksheetModel added;
+        using (BeginStructureChange("Add worksheet"))
+        {
+            added = AddCore(sheet ?? new SheetModel(), name);
+            SelectQuietly(added.Id);
+            History.Raise(WorkbookEvents.Structure | WorkbookEvents.Selection);
+        }
+
         return added;
+    }
+
+    private WorkbookChange BeginStructureChange(string label)
+    {
+        var change = History.Begin(label);
+        History.RecordStructure();
+        return change;
     }
 
     public void Rename(int index, string name)
     {
         var sheet = _sheets[index];
         ValidateName(name, sheet);
-        sheet.Name = name.Trim();
-        StructureChanged?.Invoke(this, EventArgs.Empty);
-        Changed?.Invoke(this, EventArgs.Empty);
+        using (BeginStructureChange("Rename worksheet"))
+        {
+            sheet.Name = name.Trim();
+            History.Raise(WorkbookEvents.Structure);
+        }
     }
 
     public void Remove(int index)
@@ -84,14 +166,13 @@ public sealed class WorkbookModel
         if (_sheets.Count == 1) throw new InvalidOperationException("A workbook must retain at least one worksheet.");
         var removed = _sheets[index];
         var selected = SelectedSheet;
-        removed.Sheet.Changed -= OnCellChanged;
-        removed.Sheet.Workbook = null;
-        _sheets.RemoveAt(index);
-        SelectedIndex = removed == selected ? Math.Min(index, _sheets.Count - 1) : _sheets.IndexOf(selected);
-        StructureChanged?.Invoke(this, EventArgs.Empty);
-        StructureChanged?.Invoke(this, EventArgs.Empty);
-        Changed?.Invoke(this, EventArgs.Empty);
-        SelectionChanged?.Invoke(this, EventArgs.Empty);
+        using (BeginStructureChange("Remove worksheet"))
+        {
+            removed.Sheet.Workbook = null;
+            _sheets.RemoveAt(index);
+            SelectedIndex = removed == selected ? Math.Min(index, _sheets.Count - 1) : _sheets.IndexOf(selected);
+            History.Raise(WorkbookEvents.Structure | WorkbookEvents.Selection);
+        }
     }
 
     private void ValidateName(string name, WorksheetModel? except)

@@ -437,4 +437,53 @@ public class FindAndReplaceTests
         Assert.True(options.SearchFormulas);
         Assert.Equal(CellSearchScope.Workbook, options.Scope);
     }
+
+    [Fact]
+    public void ReplaceInFormulasModeAlsoReplacesPlainCells()
+    {
+        var sheet = new SheetModel(5, 5);
+        sheet.SetInput(0, 0, "Pens");
+        sheet.SetInput(1, 0, "12");
+        sheet.SetInput(2, 0, "=SUM(12,4)", CellEntryMode.Formula);
+        var options = new CellSearchOptions { SearchText = "12", ReplaceText = "20", SearchFormulas = true };
+
+        Assert.Equal(2, CellSearchEngine.ReplaceAll(sheet, options));
+
+        Assert.Equal(Broiler.Documents.Model.CellValue.FromNumber(20), sheet.GetContent(1, 0).Value);
+        Assert.Equal("=SUM(20,4)", sheet.GetContent(2, 0).Formula);
+        Assert.Equal("24", sheet[2, 0]);
+    }
+
+    [Fact]
+    public void ReplacingValuesNeverDestroysAFormula()
+    {
+        var sheet = new SheetModel(5, 5);
+        sheet.SetInput(0, 0, "=SUM(12,4)", CellEntryMode.Formula);
+        sheet.SetInput(1, 0, "16");
+        var options = new CellSearchOptions { SearchText = "16", ReplaceText = "17", MatchEntireCell = true };
+
+        Assert.Equal(1, CellSearchEngine.ReplaceAll(sheet, options));
+
+        Assert.Equal("=SUM(12,4)", sheet.GetContent(0, 0).Formula);
+        Assert.Equal("17", sheet[1, 0]);
+    }
+
+    [Fact]
+    public void ReplacingLiteralTextNeverCreatesAFormula()
+    {
+        var sheet = new SheetModel(5, 5);
+        sheet[0, 0] = "=SUM(1,2)";
+        sheet[1, 0] = "y=1+1";
+        sheet.SetInput(2, 0, "007y", CellEntryMode.Text);
+
+        CellSearchEngine.ReplaceAll(sheet, new CellSearchOptions { SearchText = "SUM", ReplaceText = "MAX" });
+        CellSearchEngine.ReplaceAll(sheet, new CellSearchOptions { SearchText = "y", ReplaceText = "" });
+
+        Assert.Equal("=MAX(1,2)", sheet[0, 0]);
+        Assert.Null(sheet.GetContent(0, 0).Formula);
+        Assert.Equal("=1+1", sheet[1, 0]);
+        Assert.Null(sheet.GetContent(1, 0).Formula);
+        Assert.Equal(Broiler.Documents.Model.CellValue.FromText("007"), sheet.GetContent(2, 0).Value);
+    }
+
 }

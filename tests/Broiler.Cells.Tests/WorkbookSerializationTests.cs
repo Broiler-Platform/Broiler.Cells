@@ -240,7 +240,7 @@ public sealed class WorkbookSerializationTests
         input.Position = 0;
 
         var sheet = SheetDocumentSerializer.Load(input, "styles" + extension);
-        Assert.Equal("100", sheet[0, 0]);
+        Assert.Equal("100.00", sheet[0, 0]); // shown in its number format from the start, not only after an edit
 
         var loadedContent = sheet.GetContent(0, 0);
         Assert.Equal(shading, loadedContent.Shading);
@@ -269,4 +269,84 @@ public sealed class WorkbookSerializationTests
         Assert.Equal(45, restored.Sheets[0].Rows[0].Height);
         Assert.Equal(180, restored.Sheets[0].ColumnWidths[0]);
     }
+
+    [Theory]
+    [InlineData(".xlsx")]
+    [InlineData(".ods")]
+    public void RemovingImportedContentSurvivesSaving(string extension)
+    {
+        var source = new SheetModel(10, 10);
+        source.SetInput(0, 0, "remove me");
+        source.SetInput(1, 0, "12");
+        source.SetInput(2, 0, "styled");
+        source.SetCellNote(2, 0, "a note", "me");
+        source.SetCellHyperlink(2, 0, "https://example.com");
+        source.SetCellWrapText(2, 0, true);
+        source.SetCellAlignment(2, 0, TextAlignment.Right);
+        source.SetRowHidden(4, true);
+        source.SetColumnWidth(3, 150);
+        source.SetInput(9, 9, "last"); // ODS drops the layout of rows and columns after the last cell
+        var sheet = Reopen(source, extension);
+        Assert.True(sheet.IsRowHidden(4));
+        Assert.Equal("https://example.com", sheet.GetCellHyperlink(2, 0)?.Target);
+
+        sheet[0, 0] = string.Empty;
+        sheet.SetInput(1, 0, string.Empty);
+        sheet.ClearCellNote(2, 0);
+        sheet.ClearCellHyperlink(2, 0);
+        sheet.SetCellWrapText(2, 0, false);
+        sheet.SetCellAlignment(2, 0, TextAlignment.Left);
+        sheet.SetRowHidden(4, false);
+        sheet.SetColumnWidth(3, 90);
+
+        // First in the open workbook, where the old values used to show again at once.
+        Assert.Equal(string.Empty, sheet[0, 0]);
+        Assert.Equal(string.Empty, sheet[1, 0]);
+        Assert.Equal("styled", sheet[2, 0]);
+
+        var reopened = Reopen(sheet, extension);
+        Assert.Equal(string.Empty, reopened[0, 0]);
+        Assert.Equal(string.Empty, reopened[1, 0]);
+        Assert.Equal("styled", reopened[2, 0]);
+        Assert.Null(reopened.GetCellNote(2, 0));
+        Assert.Null(reopened.GetCellHyperlink(2, 0));
+        Assert.False(reopened.GetCellWrapText(2, 0));
+        Assert.Equal(TextAlignment.Left, reopened.GetContent(2, 0).Alignment);
+        Assert.False(reopened.IsRowHidden(4));
+        Assert.Equal(90, reopened.GetColumnWidth(3)!.Value, 0);
+    }
+
+    [Fact]
+    public void UngroupedAndExpandedRowsStayThatWayAfterSaving()
+    {
+        var source = new SheetModel(20, 10);
+        source.SetInput(0, 0, "data");
+        source.GroupRows(2, 4);
+        source.GroupRows(8, 9);
+        source.SetRowGroupCollapsed(2, 4, collapsed: true);
+        source.SetRowHidden(12, true);
+        var sheet = Reopen(source, ".xlsx");
+        Assert.True(sheet.IsRowHidden(3));
+        Assert.True(sheet.IsRowHidden(12));
+
+        sheet.SetRowGroupCollapsed(2, 4, collapsed: false);
+        sheet.UngroupRows(8, 9);
+
+        // A row that was hidden on its own has nothing to do with the groups.
+        Assert.True(sheet.IsRowHidden(12));
+        var reopened = Reopen(sheet, ".xlsx");
+        Assert.False(reopened.IsRowHidden(3));
+        Assert.Equal(1, reopened.GetRowOutlineLevel(3));
+        Assert.Equal(0, reopened.GetRowOutlineLevel(8));
+        Assert.True(reopened.IsRowHidden(12));
+    }
+
+    private static SheetModel Reopen(SheetModel sheet, string extension)
+    {
+        using var stream = new MemoryStream();
+        SheetDocumentSerializer.Save(sheet, stream, "copy" + extension);
+        stream.Position = 0;
+        return SheetDocumentSerializer.Load(stream, "copy" + extension);
+    }
+
 }

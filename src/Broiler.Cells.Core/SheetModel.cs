@@ -4,7 +4,7 @@ using Broiler.Graphics.Color;
 namespace Broiler.Cells.Core;
 
 /// <summary>An in-memory sheet supporting display and editing.</summary>
-public sealed class SheetModel
+public sealed partial class SheetModel
 {
     public const int DefaultRows = 100;
     public const int DefaultColumns = 100;
@@ -12,8 +12,18 @@ public sealed class SheetModel
     public const int MaximumColumns = 16_384;
     public const int Version1MaximumRows = 10;
     public const int Version1MaximumColumns = 10;
+
+    /// <summary>The width, in points, of a column that has none of its own.</summary>
+    public const double DefaultColumnWidth = 72;
+
+    /// <summary>The height, in points, of a row that has none of its own.</summary>
+    public const double DefaultRowHeight = 21;
     private readonly Dictionary<CellPosition, string> _values = [];
     private readonly Dictionary<CellPosition, CellContent> _content = [];
+
+    // Which cells hold formulas, so that a sheet without any never pays for calculation.
+    private readonly HashSet<CellPosition> _formulaCells = [];
+    private readonly HashSet<CellPosition> _importedFormulaCells = [];
     private readonly Dictionary<int, double> _customColumnWidths = [];
     private readonly Dictionary<int, double> _customRowHeights = [];
     private readonly List<CellMergeRange> _merges = [];
@@ -24,24 +34,69 @@ public sealed class SheetModel
     public void AddConditionalFormat(ConditionalFormat format)
     {
         ArgumentNullException.ThrowIfNull(format);
+        using var edit = BeginEdit("Conditional formatting", SheetAspects.ConditionalFormats);
         _conditionalFormats.Add(format);
-        ConditionalFormatsChanged?.Invoke();
+        edit.Raise(SheetEvents.ConditionalFormats);
     }
 
     public bool RemoveConditionalFormat(ConditionalFormat format)
     {
+        using var edit = BeginEdit("Clear conditional formatting", SheetAspects.ConditionalFormats);
         bool removed = _conditionalFormats.Remove(format);
         if (removed)
-            ConditionalFormatsChanged?.Invoke();
+            edit.Raise(SheetEvents.ConditionalFormats);
         return removed;
     }
 
+    /// <summary>Removes every conditional format from the sheet.</summary>
     public void ClearConditionalFormats()
     {
-        if (_conditionalFormats.Count > 0)
+        if (_conditionalFormats.Count == 0)
+            return;
+
+        using var edit = BeginEdit("Clear conditional formatting", SheetAspects.ConditionalFormats);
+        _conditionalFormats.Clear();
+        edit.Raise(SheetEvents.ConditionalFormats);
+    }
+
+    /// <summary>
+    /// Takes one range out of every conditional format. Cells outside it keep their formats, with the same rules, in
+    /// the same order.
+    /// </summary>
+    /// <returns>Whether any format covered part of the range.</returns>
+    public bool ClearConditionalFormats(CellRangeAddress range)
+    {
+        if (!_conditionalFormats.Exists(f => CellRanges.Intersects(f.Ranges, range)))
+            return false;
+
+        using var edit = BeginEdit("Clear conditional formatting", SheetAspects.ConditionalFormats);
+        Exclude(_conditionalFormats, range, f => f.Ranges, (f, ranges) => f with { Ranges = ranges });
+        edit.Raise(SheetEvents.ConditionalFormats);
+        return true;
+    }
+
+    /// <summary>
+    /// The formats that judge a cell by the other cells in their ranges (duplicate and unique values, color scales
+    /// without fixed limits), and that lose some but not all of their cells when <paramref name="range"/> is cleared.
+    /// Their remaining cells can look different afterwards.
+    /// </summary>
+    public IReadOnlyList<ConditionalFormat> GetFormatsRescopedByClearing(CellRangeAddress range) =>
+        [.. _conditionalFormats.Where(f => CellRanges.Intersects(f.Ranges, range)
+            && f.Rules.Any(ConditionalFormatEngine.DependsOnRange)
+            && CellRanges.Subtract(f.Ranges, range).Count > 0)];
+
+    /// <summary>Cuts a range out of a list of rules. Rules that lose all their cells are dropped.</summary>
+    private static void Exclude<T>(List<T> rules, CellRangeAddress range,
+        Func<T, IReadOnlyList<CellRangeAddress>> getRanges, Func<T, IReadOnlyList<CellRangeAddress>, T> withRanges)
+    {
+        for (int i = rules.Count - 1; i >= 0; i--)
         {
-            _conditionalFormats.Clear();
-            ConditionalFormatsChanged?.Invoke();
+            var ranges = getRanges(rules[i]);
+            var remaining = CellRanges.Subtract(ranges, range);
+            if (remaining.Count == 0)
+                rules.RemoveAt(i);
+            else if (!ReferenceEquals(remaining, ranges))
+                rules[i] = withRanges(rules[i], remaining);
         }
     }
 
@@ -51,48 +106,78 @@ public sealed class SheetModel
     public void AddDataValidation(DataValidation validation)
     {
         ArgumentNullException.ThrowIfNull(validation);
+        using var edit = BeginEdit("Data validation", SheetAspects.DataValidations);
         _dataValidations.Add(validation);
-        DataValidationsChanged?.Invoke();
+        edit.Raise(SheetEvents.DataValidations);
     }
 
     public bool RemoveDataValidation(DataValidation validation)
     {
+        using var edit = BeginEdit("Clear data validation", SheetAspects.DataValidations);
         bool removed = _dataValidations.Remove(validation);
         if (removed)
-            DataValidationsChanged?.Invoke();
+            edit.Raise(SheetEvents.DataValidations);
         return removed;
     }
 
+    /// <summary>Removes every data validation from the sheet.</summary>
     public void ClearDataValidations()
     {
-        if (_dataValidations.Count > 0)
-        {
-            _dataValidations.Clear();
-            DataValidationsChanged?.Invoke();
-        }
+        if (_dataValidations.Count == 0)
+            return;
+
+        using var edit = BeginEdit("Clear data validation", SheetAspects.DataValidations);
+        _dataValidations.Clear();
+        edit.Raise(SheetEvents.DataValidations);
     }
 
-    public void ClearDataValidations(CellRangeAddress range)
+    /// <summary>
+    /// Takes one range out of every data validation. Cells outside it stay validated, with the same settings.
+    /// </summary>
+    /// <returns>Whether any validation covered part of the range.</returns>
+    public bool ClearDataValidations(CellRangeAddress range)
     {
-        var toRemove = new List<DataValidation>();
-        foreach (var dv in _dataValidations)
-        {
-            foreach (var r in dv.Ranges)
-            {
-                if (r.StartRow <= range.EndRow && r.EndRow >= range.StartRow &&
-                    r.StartCol <= range.EndCol && r.EndCol >= range.StartCol)
-                {
-                    toRemove.Add(dv);
-                    break;
-                }
-            }
-        }
-        if (toRemove.Count > 0)
-        {
-            foreach (var dv in toRemove)
-                _dataValidations.Remove(dv);
-            DataValidationsChanged?.Invoke();
-        }
+        if (!_dataValidations.Exists(v => CellRanges.Intersects(v.Ranges, range)))
+            return false;
+
+        using var edit = BeginEdit("Clear data validation", SheetAspects.DataValidations);
+        Exclude(_dataValidations, range, v => v.Ranges, (v, ranges) => v with { Ranges = ranges });
+        edit.Raise(SheetEvents.DataValidations);
+        return true;
+    }
+
+    /// <summary>
+    /// Makes one validation apply to exactly the given range, in place of whatever applied there. Cells outside the
+    /// range keep their validation.
+    /// </summary>
+    /// <returns>False when the range was already validated that way, so nothing changed.</returns>
+    public bool SetDataValidation(CellRangeAddress range, DataValidation validation)
+    {
+        ArgumentNullException.ThrowIfNull(validation);
+        var overlapping = _dataValidations.Where(v => CellRanges.Intersects(v.Ranges, range)).ToArray();
+        if (overlapping.Length == 1 && HasSameSettings(overlapping[0], validation) && CellRanges.Covers(overlapping[0].Ranges, range))
+            return false;
+
+        using var edit = BeginEdit("Data validation", SheetAspects.DataValidations);
+        Exclude(_dataValidations, range, v => v.Ranges, (v, ranges) => v with { Ranges = ranges });
+        _dataValidations.Add(validation with { Ranges = [range] });
+        edit.Raise(SheetEvents.DataValidations);
+        return true;
+    }
+
+    /// <summary>
+    /// Validates more cells the way one cell already is, for filling. Does nothing when that cell has no validation.
+    /// </summary>
+    internal void ExtendDataValidation(int sourceRow, int sourceColumn, CellRangeAddress target)
+    {
+        if (GetDataValidation(sourceRow, sourceColumn) is not { } rule || CellRanges.Covers(rule.Ranges, target))
+            return;
+
+        using var edit = BeginEdit("Data validation", SheetAspects.DataValidations);
+        Exclude(_dataValidations, target, v => v.Ranges, (v, ranges) => v with { Ranges = ranges });
+        int index = _dataValidations.FindLastIndex(v => v.Ranges.Any(r => r.Contains(sourceRow, sourceColumn)));
+        _dataValidations[index] = _dataValidations[index] with { Ranges = [.. _dataValidations[index].Ranges, target] };
+        edit.Raise(SheetEvents.DataValidations);
     }
 
     public DataValidation? GetDataValidation(int row, int column)
@@ -113,16 +198,11 @@ public sealed class SheetModel
     public IReadOnlySet<int> HiddenRows => _hiddenRows;
     public event Action? RowVisibilityChanged;
     public bool IsRowHidden(int row) => _hiddenRows.Contains(row);
-    public bool SetRowHidden(int row, bool hidden)
-    {
-        bool changed = hidden ? _hiddenRows.Add(row) : _hiddenRows.Remove(row);
-        if (changed)
-            RowVisibilityChanged?.Invoke();
-        return changed;
-    }
+    public bool SetRowHidden(int row, bool hidden) => SetRowsHidden(row, 1, hidden);
 
     public bool SetRowsHidden(int startRow, int count, bool hidden)
     {
+        using var edit = BeginEdit(hidden ? "Hide rows" : "Show rows", SheetAspects.RowVisibility);
         bool anyChanged = false;
         for (int i = 0; i < count; i++)
         {
@@ -131,7 +211,7 @@ public sealed class SheetModel
                 anyChanged = true;
         }
         if (anyChanged)
-            RowVisibilityChanged?.Invoke();
+            edit.Raise(SheetEvents.RowVisibility);
         return anyChanged;
     }
 
@@ -139,16 +219,11 @@ public sealed class SheetModel
     public IReadOnlySet<int> HiddenColumns => _hiddenColumns;
     public event Action? ColumnVisibilityChanged;
     public bool IsColumnHidden(int column) => _hiddenColumns.Contains(column);
-    public bool SetColumnHidden(int column, bool hidden)
-    {
-        bool changed = hidden ? _hiddenColumns.Add(column) : _hiddenColumns.Remove(column);
-        if (changed)
-            ColumnVisibilityChanged?.Invoke();
-        return changed;
-    }
+    public bool SetColumnHidden(int column, bool hidden) => SetColumnsHidden(column, 1, hidden);
 
     public bool SetColumnsHidden(int startColumn, int count, bool hidden)
     {
+        using var edit = BeginEdit(hidden ? "Hide columns" : "Show columns", SheetAspects.ColumnVisibility);
         bool anyChanged = false;
         for (int i = 0; i < count; i++)
         {
@@ -157,7 +232,7 @@ public sealed class SheetModel
                 anyChanged = true;
         }
         if (anyChanged)
-            ColumnVisibilityChanged?.Invoke();
+            edit.Raise(SheetEvents.ColumnVisibility);
         return anyChanged;
     }
 
@@ -175,8 +250,9 @@ public sealed class SheetModel
         {
             if (_summaryRowsBelow != value)
             {
+                using var edit = BeginEdit("Outline settings", SheetAspects.Outlines);
                 _summaryRowsBelow = value;
-                OutlinesChanged?.Invoke();
+                edit.Raise(SheetEvents.Outlines);
             }
         }
     }
@@ -188,8 +264,9 @@ public sealed class SheetModel
         {
             if (_summaryColumnsRight != value)
             {
+                using var edit = BeginEdit("Outline settings", SheetAspects.Outlines);
                 _summaryColumnsRight = value;
-                OutlinesChanged?.Invoke();
+                edit.Raise(SheetEvents.Outlines);
             }
         }
     }
@@ -203,6 +280,7 @@ public sealed class SheetModel
 
     public void SetRowOutlineLevel(int row, int level)
     {
+        using var edit = BeginEdit("Group rows", SheetAspects.Outlines);
         level = Math.Clamp(level, 0, 8);
         if (level == 0)
             _rowOutlineLevels.Remove(row);
@@ -214,6 +292,7 @@ public sealed class SheetModel
 
     public void SetColumnOutlineLevel(int column, int level)
     {
+        using var edit = BeginEdit("Group columns", SheetAspects.Outlines);
         level = Math.Clamp(level, 0, 8);
         if (level == 0)
             _columnOutlineLevels.Remove(column);
@@ -223,17 +302,19 @@ public sealed class SheetModel
 
     public void GroupRows(int startRow, int endRow)
     {
+        using var edit = BeginEdit("Group rows", SheetAspects.Outlines);
         int min = Math.Min(startRow, endRow);
         int max = Math.Max(startRow, endRow);
         for (int r = min; r <= max; r++)
         {
             SetRowOutlineLevel(r, Math.Min(8, GetRowOutlineLevel(r) + 1));
         }
-        OutlinesChanged?.Invoke();
+        edit.Raise(SheetEvents.Outlines);
     }
 
     public void UngroupRows(int startRow, int endRow)
     {
+        using var edit = BeginEdit("Ungroup rows", SheetAspects.Outlines | SheetAspects.RowVisibility);
         int min = Math.Min(startRow, endRow);
         int max = Math.Max(startRow, endRow);
         for (int r = min; r <= max; r++)
@@ -243,22 +324,24 @@ public sealed class SheetModel
         var validGroups = GetRowGroups().ToHashSet();
         _collapsedRowGroups.IntersectWith(validGroups);
         UpdateRowVisibilitiesAfterGrouping();
-        OutlinesChanged?.Invoke();
+        edit.Raise(SheetEvents.Outlines);
     }
 
     public void GroupColumns(int startCol, int endCol)
     {
+        using var edit = BeginEdit("Group columns", SheetAspects.Outlines);
         int min = Math.Min(startCol, endCol);
         int max = Math.Max(startCol, endCol);
         for (int c = min; c <= max; c++)
         {
             SetColumnOutlineLevel(c, Math.Min(8, GetColumnOutlineLevel(c) + 1));
         }
-        OutlinesChanged?.Invoke();
+        edit.Raise(SheetEvents.Outlines);
     }
 
     public void UngroupColumns(int startCol, int endCol)
     {
+        using var edit = BeginEdit("Ungroup columns", SheetAspects.Outlines | SheetAspects.ColumnVisibility);
         int min = Math.Min(startCol, endCol);
         int max = Math.Max(startCol, endCol);
         for (int c = min; c <= max; c++)
@@ -268,7 +351,7 @@ public sealed class SheetModel
         var validGroups = GetColumnGroups().ToHashSet();
         _collapsedColumnGroups.IntersectWith(validGroups);
         UpdateColumnVisibilitiesAfterGrouping();
-        OutlinesChanged?.Invoke();
+        edit.Raise(SheetEvents.Outlines);
     }
 
     public IReadOnlyList<(int Start, int End, int Level)> GetRowGroups()
@@ -343,6 +426,7 @@ public sealed class SheetModel
 
     public void SetRowGroupCollapsed(int startRow, int endRow, int level, bool collapsed)
     {
+        using var edit = BeginEdit(collapsed ? "Hide detail" : "Show detail", SheetAspects.Outlines | SheetAspects.RowVisibility);
         var key = (startRow, endRow, level);
         if (collapsed)
             _collapsedRowGroups.Add(key);
@@ -350,11 +434,12 @@ public sealed class SheetModel
             _collapsedRowGroups.Remove(key);
 
         UpdateRowVisibilitiesAfterGrouping();
-        OutlinesChanged?.Invoke();
+        edit.Raise(SheetEvents.Outlines);
     }
 
     public void SetRowGroupCollapsed(int startRow, int endRow, bool collapsed)
     {
+        using var edit = BeginEdit(collapsed ? "Hide detail" : "Show detail", SheetAspects.Outlines | SheetAspects.RowVisibility);
         var groups = GetRowGroups().Where(g => g.Start == startRow && g.End == endRow).ToList();
         foreach (var g in groups)
         {
@@ -364,7 +449,7 @@ public sealed class SheetModel
                 _collapsedRowGroups.Remove(g);
         }
         UpdateRowVisibilitiesAfterGrouping();
-        OutlinesChanged?.Invoke();
+        edit.Raise(SheetEvents.Outlines);
     }
 
     public bool IsColumnGroupCollapsed(int startCol, int endCol, int level) =>
@@ -375,6 +460,7 @@ public sealed class SheetModel
 
     public void SetColumnGroupCollapsed(int startCol, int endCol, int level, bool collapsed)
     {
+        using var edit = BeginEdit(collapsed ? "Hide detail" : "Show detail", SheetAspects.Outlines | SheetAspects.ColumnVisibility);
         var key = (startCol, endCol, level);
         if (collapsed)
             _collapsedColumnGroups.Add(key);
@@ -382,11 +468,12 @@ public sealed class SheetModel
             _collapsedColumnGroups.Remove(key);
 
         UpdateColumnVisibilitiesAfterGrouping();
-        OutlinesChanged?.Invoke();
+        edit.Raise(SheetEvents.Outlines);
     }
 
     public void SetColumnGroupCollapsed(int startCol, int endCol, bool collapsed)
     {
+        using var edit = BeginEdit(collapsed ? "Hide detail" : "Show detail", SheetAspects.Outlines | SheetAspects.ColumnVisibility);
         var groups = GetColumnGroups().Where(g => g.Start == startCol && g.End == endCol).ToList();
         foreach (var g in groups)
         {
@@ -396,7 +483,7 @@ public sealed class SheetModel
                 _collapsedColumnGroups.Remove(g);
         }
         UpdateColumnVisibilitiesAfterGrouping();
-        OutlinesChanged?.Invoke();
+        edit.Raise(SheetEvents.Outlines);
     }
 
     public bool IsRowInCollapsedGroup(int row)
@@ -489,6 +576,7 @@ public sealed class SheetModel
 
     public void CollapseRowOutlineLevel(int maxVisibleLevel)
     {
+        using var edit = BeginEdit("Show outline level", SheetAspects.Outlines | SheetAspects.RowVisibility);
         var groups = GetRowGroups();
         _collapsedRowGroups.Clear();
         foreach (var g in groups)
@@ -497,11 +585,12 @@ public sealed class SheetModel
                 _collapsedRowGroups.Add(g);
         }
         UpdateRowVisibilitiesAfterGrouping();
-        OutlinesChanged?.Invoke();
+        edit.Raise(SheetEvents.Outlines);
     }
 
     public void CollapseColumnOutlineLevel(int maxVisibleLevel)
     {
+        using var edit = BeginEdit("Show outline level", SheetAspects.Outlines | SheetAspects.ColumnVisibility);
         var groups = GetColumnGroups();
         _collapsedColumnGroups.Clear();
         foreach (var g in groups)
@@ -510,36 +599,42 @@ public sealed class SheetModel
                 _collapsedColumnGroups.Add(g);
         }
         UpdateColumnVisibilitiesAfterGrouping();
-        OutlinesChanged?.Invoke();
+        edit.Raise(SheetEvents.Outlines);
+    }
+
+    // The rows and columns that collapsed groups hide right now, as opposed to those a filter or the file hid.
+    private HashSet<int> _rowsHiddenByGroups = [];
+    private HashSet<int> _columnsHiddenByGroups = [];
+
+    private static HashSet<int> ExpandGroups(IEnumerable<(int Start, int End, int Level)> groups)
+    {
+        var members = new HashSet<int>();
+        foreach (var group in groups)
+        {
+            for (int i = group.Start; i <= group.End; i++)
+                members.Add(i);
+        }
+
+        return members;
     }
 
     private void UpdateRowVisibilitiesAfterGrouping()
     {
-        var hiddenByGroups = new HashSet<int>();
-        foreach (var g in _collapsedRowGroups)
-        {
-            for (int r = g.Start; r <= g.End; r++)
-                hiddenByGroups.Add(r);
-        }
-
-        int maxRow = Math.Max(RowCount, _rowOutlineLevels.Count > 0 ? _rowOutlineLevels.Keys.Max() + 1 : 0);
+        using var edit = BeginEdit("Outline", SheetAspects.RowVisibility);
+        var hidden = ExpandGroups(_collapsedRowGroups);
         bool anyChanged = false;
-
-        for (int r = 0; r < maxRow; r++)
+        foreach (int row in _rowsHiddenByGroups)
         {
-            bool shouldBeHidden = hiddenByGroups.Contains(r) || IsRowFilteredOut(r);
-            if (shouldBeHidden)
-            {
-                if (_hiddenRows.Add(r)) anyChanged = true;
-            }
-            else
-            {
-                if (_hiddenRows.Remove(r)) anyChanged = true;
-            }
+            if (!hidden.Contains(row) && !IsRowFilteredOut(row))
+                anyChanged |= _hiddenRows.Remove(row);
         }
 
+        foreach (int row in hidden)
+            anyChanged |= _hiddenRows.Add(row);
+
+        _rowsHiddenByGroups = hidden;
         if (anyChanged)
-            RowVisibilityChanged?.Invoke();
+            edit.Raise(SheetEvents.RowVisibility);
     }
 
     private bool IsRowFilteredOut(int row)
@@ -568,42 +663,34 @@ public sealed class SheetModel
 
     private void UpdateColumnVisibilitiesAfterGrouping()
     {
-        var hiddenByGroups = new HashSet<int>();
-        foreach (var g in _collapsedColumnGroups)
-        {
-            for (int c = g.Start; c <= g.End; c++)
-                hiddenByGroups.Add(c);
-        }
-
-        int maxCol = Math.Max(ColumnCount, _columnOutlineLevels.Count > 0 ? _columnOutlineLevels.Keys.Max() + 1 : 0);
+        using var edit = BeginEdit("Outline", SheetAspects.ColumnVisibility);
+        var hidden = ExpandGroups(_collapsedColumnGroups);
         bool anyChanged = false;
-
-        for (int c = 0; c < maxCol; c++)
+        foreach (int column in _columnsHiddenByGroups)
         {
-            bool shouldBeHidden = hiddenByGroups.Contains(c);
-            if (shouldBeHidden)
-            {
-                if (_hiddenColumns.Add(c)) anyChanged = true;
-            }
-            else
-            {
-                if (_hiddenColumns.Remove(c)) anyChanged = true;
-            }
+            if (!hidden.Contains(column))
+                anyChanged |= _hiddenColumns.Remove(column);
         }
 
+        foreach (int column in hidden)
+            anyChanged |= _hiddenColumns.Add(column);
+
+        _columnsHiddenByGroups = hidden;
         if (anyChanged)
-            ColumnVisibilityChanged?.Invoke();
+            edit.Raise(SheetEvents.ColumnVisibility);
     }
 
     public void ClearOutlines()
     {
+        using var edit = BeginEdit("Clear outline",
+            SheetAspects.Outlines | SheetAspects.RowVisibility | SheetAspects.ColumnVisibility);
         _rowOutlineLevels.Clear();
         _columnOutlineLevels.Clear();
         _collapsedRowGroups.Clear();
         _collapsedColumnGroups.Clear();
         UpdateRowVisibilitiesAfterGrouping();
         UpdateColumnVisibilitiesAfterGrouping();
-        OutlinesChanged?.Invoke();
+        edit.Raise(SheetEvents.Outlines);
     }
 
     private SpreadsheetAutoFilter? _autoFilter;
@@ -617,9 +704,10 @@ public sealed class SheetModel
             return;
         }
 
+        using var edit = BeginEdit("Filter", SheetAspects.AutoFilter | SheetAspects.RowVisibility);
         _autoFilter = new SpreadsheetAutoFilter(range.Value, columns);
         ReapplyFilters();
-        AutoFilterChanged?.Invoke();
+        edit.Raise(SheetEvents.AutoFilter);
     }
 
     public void ToggleAutoFilter(CellRangeAddress? range = null)
@@ -640,6 +728,7 @@ public sealed class SheetModel
         if (_autoFilter is null)
             return;
 
+        using var edit = BeginEdit("Remove filter", SheetAspects.AutoFilter | SheetAspects.RowVisibility);
         int startRow = _autoFilter.Range.Start.Row + 1;
         int endRow = _autoFilter.Range.End.Row;
         bool anyUnhidden = false;
@@ -651,8 +740,8 @@ public sealed class SheetModel
 
         _autoFilter = null;
         if (anyUnhidden)
-            RowVisibilityChanged?.Invoke();
-        AutoFilterChanged?.Invoke();
+            edit.Raise(SheetEvents.RowVisibility);
+        edit.Raise(SheetEvents.AutoFilter);
     }
 
     public void ApplyFilter(int columnIndex, IEnumerable<string> selectedValues, bool includeBlanks)
@@ -660,10 +749,11 @@ public sealed class SheetModel
         if (_autoFilter is null)
             return;
 
+        using var edit = BeginEdit("Filter", SheetAspects.AutoFilter | SheetAspects.RowVisibility);
         var col = new SpreadsheetFilterColumn(columnIndex, selectedValues.ToList(), includeBlanks);
         _autoFilter = _autoFilter.WithColumn(col);
         ReapplyFilters();
-        AutoFilterChanged?.Invoke();
+        edit.Raise(SheetEvents.AutoFilter);
     }
 
     public void ClearFilter(int columnIndex)
@@ -671,9 +761,10 @@ public sealed class SheetModel
         if (_autoFilter is null)
             return;
 
+        using var edit = BeginEdit("Clear filter", SheetAspects.AutoFilter | SheetAspects.RowVisibility);
         _autoFilter = _autoFilter.WithoutColumn(columnIndex);
         ReapplyFilters();
-        AutoFilterChanged?.Invoke();
+        edit.Raise(SheetEvents.AutoFilter);
     }
 
     public void ClearAllFilters()
@@ -681,6 +772,7 @@ public sealed class SheetModel
         if (_autoFilter is null)
             return;
 
+        using var edit = BeginEdit("Clear filter", SheetAspects.AutoFilter | SheetAspects.RowVisibility);
         _autoFilter = new SpreadsheetAutoFilter(_autoFilter.Range);
         int startRow = _autoFilter.Range.Start.Row + 1;
         int endRow = _autoFilter.Range.End.Row;
@@ -692,8 +784,8 @@ public sealed class SheetModel
         }
 
         if (anyUnhidden)
-            RowVisibilityChanged?.Invoke();
-        AutoFilterChanged?.Invoke();
+            edit.Raise(SheetEvents.RowVisibility);
+        edit.Raise(SheetEvents.AutoFilter);
     }
 
     public void ReapplyFilters()
@@ -706,6 +798,7 @@ public sealed class SheetModel
         if (startRow > endRow)
             return;
 
+        using var edit = BeginEdit("Reapply filter", SheetAspects.RowVisibility);
         bool anyChanged = false;
         for (int r = startRow; r <= endRow; r++)
         {
@@ -740,7 +833,7 @@ public sealed class SheetModel
         }
 
         if (anyChanged)
-            RowVisibilityChanged?.Invoke();
+            edit.Raise(SheetEvents.RowVisibility);
     }
 
     public IReadOnlyList<string> GetDistinctColumnValues(int columnIndex, out bool hasBlanks)
@@ -905,11 +998,15 @@ public sealed class SheetModel
         set
         {
             _importedWorksheet = value;
+            _values.Clear();
             _content.Clear();
+            _formulaCells.Clear();
+            _importedFormulaCells.Clear();
             _merges.Clear();
             _conditionalFormats.Clear();
             _dataValidations.Clear();
             _hiddenRows.Clear();
+            _hiddenColumns.Clear();
             _autoFilter = value?.AutoFilter;
             if (value is not null)
             {
@@ -928,12 +1025,39 @@ public sealed class SheetModel
                     _dataValidations.AddRange(dvs);
                 }
 
+                // From here on the grid's own state is what counts. Saving never looks back at the imported rows and
+                // columns, so whatever is shown, resized or ungrouped afterwards is also what gets written.
+                for (int column = 0; column < Math.Min(ColumnCount, value.ColumnWidths?.Count ?? 0); column++)
+                {
+                    if (value.ColumnWidths![column] > 0)
+                        _customColumnWidths[column] = value.ColumnWidths[column];
+                }
+
+                foreach (var column in value.Columns ?? [])
+                {
+                    if (column.ColumnIndex >= ColumnCount) continue;
+                    if (column.Hidden)
+                        _hiddenColumns.Add(column.ColumnIndex);
+                    if (column.OutlineLevel > 0)
+                        _columnOutlineLevels[column.ColumnIndex] = Math.Min(8, column.OutlineLevel);
+                }
+
                 foreach (var row in value.Rows)
                 {
                     if (row.Hidden)
                         _hiddenRows.Add(row.RowIndex);
+                    if (row.Height is > 0 && row.RowIndex < RowCount)
+                        _customRowHeights[row.RowIndex] = row.Height.Value;
+                    if (row.OutlineLevel > 0 && row.RowIndex < RowCount)
+                        _rowOutlineLevels[row.RowIndex] = Math.Min(8, row.OutlineLevel);
                     foreach (var cell in row.Cells)
                     {
+                        var position = new CellPosition(cell.Address.Row, cell.Address.Column);
+                        string text = GetImportedText(cell);
+                        if (text.Length > 0)
+                            _values[position] = text;
+                        if (cell.Formula is not null)
+                            _importedFormulaCells.Add(position);
                         if (cell.ColumnSpan > 1 || cell.RowSpan > 1)
                         {
                             _merges.Add(new CellMergeRange(cell.Address.Row, cell.Address.Column, cell.RowSpan, cell.ColumnSpan));
@@ -943,6 +1067,9 @@ public sealed class SheetModel
             }
 
             _calculationDirty = true;
+
+            // The stored state the history refers to is gone.
+            Workbook?.History.Reset();
         }
     }
 
@@ -961,8 +1088,9 @@ public sealed class SheetModel
         {
             if (_showGridlines != value)
             {
+                using var edit = BeginEdit("Gridlines", SheetAspects.View);
                 _showGridlines = value;
-                Changed?.Invoke(this, EventArgs.Empty);
+                edit.Raise(SheetEvents.Cells);
             }
         }
     }
@@ -976,8 +1104,9 @@ public sealed class SheetModel
             var clamped = Math.Clamp(value, 0, RowCount);
             if (_frozenRows != clamped)
             {
+                using var edit = BeginEdit("Freeze panes", SheetAspects.View);
                 _frozenRows = clamped;
-                Changed?.Invoke(this, EventArgs.Empty);
+                edit.Raise(SheetEvents.Cells);
             }
         }
     }
@@ -991,19 +1120,21 @@ public sealed class SheetModel
             var clamped = Math.Clamp(value, 0, ColumnCount);
             if (_frozenColumns != clamped)
             {
+                using var edit = BeginEdit("Freeze panes", SheetAspects.View);
                 _frozenColumns = clamped;
-                Changed?.Invoke(this, EventArgs.Empty);
+                edit.Raise(SheetEvents.Cells);
             }
         }
     }
 
     public void FreezePanes(int rows, int columns)
     {
+        using var edit = BeginEdit("Freeze panes", SheetAspects.View);
         if (rows > 0 || columns > 0)
         {
             _splitRows = 0;
             _splitColumns = 0;
-            SplitChanged?.Invoke(this, EventArgs.Empty);
+            edit.Raise(SheetEvents.Split);
         }
         FrozenRows = rows;
         FrozenColumns = columns;
@@ -1011,6 +1142,7 @@ public sealed class SheetModel
 
     public void UnfreezePanes()
     {
+        using var edit = BeginEdit("Unfreeze panes", SheetAspects.View);
         FrozenRows = 0;
         FrozenColumns = 0;
     }
@@ -1046,6 +1178,7 @@ public sealed class SheetModel
         var clampedCols = Math.Clamp(splitColumns, 0, ColumnCount);
         if (_splitRows != clampedRows || _splitColumns != clampedCols)
         {
+            using var edit = BeginEdit(clampedRows > 0 || clampedCols > 0 ? "Split panes" : "Remove split", SheetAspects.View);
             if (clampedRows > 0 || clampedCols > 0)
             {
                 _frozenRows = 0;
@@ -1053,8 +1186,7 @@ public sealed class SheetModel
             }
             _splitRows = clampedRows;
             _splitColumns = clampedCols;
-            SplitChanged?.Invoke(this, EventArgs.Empty);
-            Changed?.Invoke(this, EventArgs.Empty);
+            edit.Raise(SheetEvents.Split | SheetEvents.Cells);
         }
     }
 
@@ -1121,38 +1253,81 @@ public sealed class SheetModel
         {
             ValidateIndices(row, column);
             EnsureCalculated();
-            var pos = new CellPosition(row, column);
-            if (_values.TryGetValue(pos, out string? val))
-                return val;
-            var original = ImportedWorksheet?[row, column];
-            if (original is not null)
-                return original.Formula ?? original.CachedText ?? original.Value.Format();
-            return string.Empty;
+            return GetStoredText(new CellPosition(row, column));
         }
         set
         {
             ValidateIndices(row, column);
             string next = value ?? string.Empty;
             var pos = new CellPosition(row, column);
-            string current = this[row, column];
-            if (current == next) return;
-            if (next.Length == 0)
-                _values.Remove(pos);
-            else
-                _values[pos] = next;
-
             var before = GetStoredContent(row, column);
-            _content[pos] = before with
+
+            // Only a formula's text depends on calculation. Everything else can be compared without it.
+            string current = before.Formula is null ? GetStoredText(pos) : this[row, column];
+            if (current == next) return;
+
+            using var edit = BeginEdit("Edit cell");
+            StoreCell(pos, before with
             {
                 Value = next.Length == 0 ? CellValue.Empty : CellValue.FromText(next),
                 Input = next,
                 Formula = null,
-                CachedText = null
-            };
+                CachedText = null,
+                Hyperlink = next.Length == 0 ? null : before.Hyperlink,
+                Font = next.Length == 0 && before.Hyperlink is not null ? before.Font with { LinkHref = null } : before.Font,
+            }, next);
             _calculationDirty = true;
-            Changed?.Invoke(this, EventArgs.Empty);
+            edit.Raise(SheetEvents.Cells | SheetEvents.Values);
         }
     }
+
+    /// <summary>The text a cell shows, as last calculated.</summary>
+    private string GetStoredText(CellPosition position)
+    {
+        if (_values.TryGetValue(position, out string? text))
+            return text;
+
+        // A cell that was edited to be empty has content but no text. It must not show the imported value again.
+        return _content.ContainsKey(position) ? string.Empty : GetImportedText(position);
+    }
+
+    private string GetImportedText(CellPosition position) =>
+        ImportedWorksheet?[position.Row, position.Column] is { } original ? GetImportedText(original) : string.Empty;
+
+    private static string GetImportedText(SpreadsheetCell original)
+    {
+        string raw = original.Value.Format();
+        string text = original.CachedText ?? raw;
+
+        // XLSX stores the bare number next to its format. Show it the way it will look once it is edited.
+        return original.NumberFormat is { } format && original.Value.IsNumber && text == raw
+            ? CellNumberFormatter.Format(original.Value, format, System.Globalization.CultureInfo.InvariantCulture).Text
+            : text;
+    }
+
+    private CellContent? GetImportedContent(CellPosition position)
+    {
+        var original = ImportedWorksheet?[position.Row, position.Column];
+        return original is null ? null : new CellContent(
+            original.Value,
+            original.Formula ?? original.Value.Format(),
+            original.Formula,
+            original.NumberFormat,
+            original.Formula is null ? null : original.CachedText,
+            Shading: original.Shading,
+            Font: original.Font,
+            Borders: original.Borders,
+            Alignment: original.Alignment,
+            VerticalAlignment: original.VerticalAlignment,
+            ColumnSpan: original.ColumnSpan,
+            RowSpan: original.RowSpan,
+            WrapText: original.WrapText,
+            Note: original.Note,
+            Hyperlink: original.Hyperlink);
+    }
+
+    private static CellContent CreateTextContent(string text) =>
+        new(text.Length == 0 ? CellValue.Empty : CellValue.FromText(text), text);
 
     /// <summary>Gets or sets a value using a cell position.</summary>
     public string this[CellPosition position]
@@ -1182,24 +1357,8 @@ public sealed class SheetModel
             return content;
         }
 
-        var original = ImportedWorksheet?[row, column];
-        if (original is not null)
-            return new CellContent(
-                original.Value,
-                original.Formula ?? original.Value.Format(),
-                original.Formula,
-                original.NumberFormat,
-                original.Formula is null ? null : original.CachedText,
-                Shading: original.Shading,
-                Font: original.Font,
-                Borders: original.Borders,
-                Alignment: original.Alignment,
-                VerticalAlignment: original.VerticalAlignment,
-                ColumnSpan: original.ColumnSpan,
-                RowSpan: original.RowSpan,
-                WrapText: original.WrapText,
-                Note: original.Note,
-                Hyperlink: original.Hyperlink);
+        if (GetImportedContent(position) is { } imported)
+            return imported;
         int defCs = 1, defRs = 1;
         if (TryGetMerge(row, column, out int mr0, out int mc0, out int mcs, out int mrs) && row == mr0 && column == mc0)
         {
@@ -1207,21 +1366,23 @@ public sealed class SheetModel
             defRs = mrs;
         }
 
-        _values.TryGetValue(position, out string? text);
-        text ??= string.Empty;
-        return new CellContent(text.Length == 0 ? CellValue.Empty : CellValue.FromText(text), text, ColumnSpan: defCs, RowSpan: defRs);
+        return CreateTextContent(_values.GetValueOrDefault(position) ?? string.Empty) with { ColumnSpan = defCs, RowSpan = defRs };
     }
 
     public string GetEditText(int row, int column) => GetContent(row, column).Input;
     public bool HasEditedContent(int row, int column) => _content.ContainsKey(new CellPosition(row, column));
     public void SetInput(int row, int column, string input, CellEntryMode mode = CellEntryMode.Auto, bool force = false)
     {
-        var before = GetContent(row, column);
+        ArgumentNullException.ThrowIfNull(input);
+        var before = GetStoredContent(row, column);
         if (!force && mode == CellEntryMode.Auto && input == before.Input) return;
+
+        // Clearing a cell also removes its link, which would otherwise stay behind with nothing to show for it.
+        bool dropsLink = input.Length == 0 && before.Hyperlink is not null;
         var next = CellContent.Parse(input, mode, before.NumberFormat) with
         {
             Shading = before.Shading,
-            Font = before.Font,
+            Font = dropsLink ? before.Font with { LinkHref = null } : before.Font,
             Borders = before.Borders,
             Alignment = before.Alignment,
             VerticalAlignment = before.VerticalAlignment,
@@ -1229,23 +1390,34 @@ public sealed class SheetModel
             RowSpan = before.RowSpan,
             Padding = before.Padding,
             WrapText = before.WrapText || input.Contains('\n'),
-            Note = before.Note
+            Note = before.Note,
+            Hyperlink = dropsLink ? null : before.Hyperlink
         };
         string display = next.Display;
-        var setInputPos = new CellPosition(row, column);
-        _content[setInputPos] = next;
-        if (display.Length == 0)
-            _values.Remove(setInputPos);
-        else
-            _values[setInputPos] = display;
+        using var edit = BeginEdit("Edit cell");
+        StoreCell(new CellPosition(row, column), next, display);
         _calculationDirty = true;
-        if (before != next) Changed?.Invoke(this, EventArgs.Empty);
+        if (before != next) edit.Raise(SheetEvents.Cells | SheetEvents.Values);
+    }
+
+    /// <summary>
+    /// Writes a complete cell: typed value or formula, number format, style, note and link. The cell keeps its place
+    /// in any merged range. Used to move cells without reading their text again.
+    /// </summary>
+    internal void PutCell(int row, int column, CellContent content)
+    {
+        var before = GetStoredContent(row, column);
+        var next = content with { ColumnSpan = before.ColumnSpan, RowSpan = before.RowSpan };
+        using var edit = BeginEdit("Edit cell");
+        StoreCell(new CellPosition(row, column), next, next.Display);
+        _calculationDirty = true;
+        if (before != next) edit.Raise(SheetEvents.Cells | SheetEvents.Values);
     }
 
     public string? GetCellNumberFormat(int row, int column) => GetContent(row, column).NumberFormat;
     public void SetNumberFormat(int row, int column, string? format)
     {
-        var before = GetContent(row, column);
+        var before = GetStoredContent(row, column);
         string? normalizedFormat = string.IsNullOrWhiteSpace(format) || string.Equals(format.Trim(), "General", StringComparison.OrdinalIgnoreCase)
             ? null
             : format.Trim();
@@ -1256,65 +1428,45 @@ public sealed class SheetModel
                 ? CellNumberFormatter.Format(before.Value, normalizedFormat, System.Globalization.CultureInfo.InvariantCulture).Text
                 : before.CachedText
         };
+        if (before == next) return;
         string display = next.Display; // Validate/format before mutating the model.
-        var setFmtPos = new CellPosition(row, column);
-        _content[setFmtPos] = next;
-        if (display.Length == 0)
-            _values.Remove(setFmtPos);
-        else
-            _values[setFmtPos] = display;
+        using var edit = BeginEdit("Number format");
+        StoreCell(new CellPosition(row, column), next, display);
         _calculationDirty = true;
-        if (before != next) Changed?.Invoke(this, EventArgs.Empty);
+        edit.Raise(SheetEvents.Cells | SheetEvents.Values);
     }
 
-    public void SetCellShading(int row, int column, BColor shading)
+    /// <summary>Replaces a cell's style, note or link without touching its value. Returns without effect when equal.</summary>
+    private void Restyle(int row, int column, string label, Func<CellContent, CellContent> change)
     {
-        var before = GetContent(row, column);
-        var next = before with { Shading = shading };
-        _content[new CellPosition(row, column)] = next;
-        if (before != next) Changed?.Invoke(this, EventArgs.Empty);
+        var before = GetStoredContent(row, column);
+        var next = change(before);
+        if (before == next) return;
+
+        using var edit = BeginEdit(label);
+        var position = new CellPosition(row, column);
+        StoreCell(position, next, GetStoredText(position));
+        edit.Raise(SheetEvents.Cells);
     }
 
-    public void SetCellFont(int row, int column, InlineStyle font)
-    {
-        var before = GetContent(row, column);
-        var next = before with { Font = font };
-        _content[new CellPosition(row, column)] = next;
-        if (before != next) Changed?.Invoke(this, EventArgs.Empty);
-    }
+    public void SetCellShading(int row, int column, BColor shading) =>
+        Restyle(row, column, "Fill color", c => c with { Shading = shading });
 
-    public void SetCellBorders(int row, int column, CellBorders borders)
-    {
-        var before = GetContent(row, column);
-        var next = before with { Borders = borders };
-        _content[new CellPosition(row, column)] = next;
-        if (before != next) Changed?.Invoke(this, EventArgs.Empty);
-    }
+    public void SetCellFont(int row, int column, InlineStyle font) =>
+        Restyle(row, column, "Font", c => c with { Font = font });
 
-    public void SetCellAlignment(int row, int column, TextAlignment alignment)
-    {
-        var before = GetContent(row, column);
-        var next = before with { Alignment = alignment };
-        _content[new CellPosition(row, column)] = next;
-        if (before != next) Changed?.Invoke(this, EventArgs.Empty);
-    }
+    public void SetCellBorders(int row, int column, CellBorders borders) =>
+        Restyle(row, column, "Borders", c => c with { Borders = borders });
 
-    public void SetCellVerticalAlignment(int row, int column, CellVerticalAlignment verticalAlignment)
-    {
-        var before = GetContent(row, column);
-        var next = before with { VerticalAlignment = verticalAlignment };
-        _content[new CellPosition(row, column)] = next;
-        if (before != next) Changed?.Invoke(this, EventArgs.Empty);
-    }
+    public void SetCellAlignment(int row, int column, TextAlignment alignment) =>
+        Restyle(row, column, "Alignment", c => c with { Alignment = alignment });
+
+    public void SetCellVerticalAlignment(int row, int column, CellVerticalAlignment verticalAlignment) =>
+        Restyle(row, column, "Alignment", c => c with { VerticalAlignment = verticalAlignment });
 
     public bool GetCellWrapText(int row, int column) => GetContent(row, column).WrapText;
-    public void SetCellWrapText(int row, int column, bool wrapText)
-    {
-        var before = GetContent(row, column);
-        var next = before with { WrapText = wrapText };
-        _content[new CellPosition(row, column)] = next;
-        if (before != next) Changed?.Invoke(this, EventArgs.Empty);
-    }
+    public void SetCellWrapText(int row, int column, bool wrapText) =>
+        Restyle(row, column, "Wrap text", c => c with { WrapText = wrapText });
 
     public CellNote? GetCellNote(int row, int column) => GetContent(row, column).Note;
 
@@ -1323,13 +1475,7 @@ public sealed class SheetModel
         if (row < 0 || row >= RowCount || column < 0 || column >= ColumnCount)
             return;
 
-        var before = GetContent(row, column);
-        if (before.Note == note)
-            return;
-
-        var next = before with { Note = note };
-        _content[new CellPosition(row, column)] = next;
-        Changed?.Invoke(this, EventArgs.Empty);
+        Restyle(row, column, note is null ? "Delete note" : "Note", c => c with { Note = note });
     }
 
     public void SetCellNote(int row, int column, string? noteText, string? author = null, DateTimeOffset? timestamp = null)
@@ -1349,7 +1495,7 @@ public sealed class SheetModel
     /// <summary>Attaches or removes a hyperlink on the specified cell.</summary>
     public void SetCellHyperlink(int row, int column, CellHyperlink? hyperlink)
     {
-        var content = GetContent(row, column);
+        var content = GetStoredContent(row, column);
         if (content.Hyperlink == hyperlink) return;
 
         // If setting a hyperlink and cell has default font, style it as standard link (blue + underline)
@@ -1367,8 +1513,7 @@ public sealed class SheetModel
             font = font with { LinkHref = null };
         }
 
-        _content[new CellPosition(row, column)] = content with { Hyperlink = hyperlink, Font = font };
-        Changed?.Invoke(this, EventArgs.Empty);
+        Restyle(row, column, hyperlink is null ? "Remove link" : "Link", c => c with { Hyperlink = hyperlink, Font = font });
     }
 
     /// <summary>Attaches a hyperlink with the specified target and optional tooltip on the cell.</summary>
@@ -1448,23 +1593,24 @@ public sealed class SheetModel
         int colSpan = c1 - c0 + 1;
         if (rowSpan <= 1 && colSpan <= 1)
             return;
-        _merges.RemoveAll(m => m.StartRow <= r1 && m.EndRow >= r0 && m.StartColumn <= c1 && m.EndColumn >= c0);
+        using var edit = BeginEdit("Merge cells", SheetAspects.Merges);
+        foreach (var replaced in _merges.Where(m => m.StartRow <= r1 && m.EndRow >= r0 && m.StartColumn <= c1 && m.EndColumn >= c0).ToArray())
+            DropMerge(replaced);
         _merges.Add(new CellMergeRange(r0, c0, rowSpan, colSpan));
-        var root = GetContent(r0, c0) with
+        var rootPosition = new CellPosition(r0, c0);
+        var root = GetStoredContent(r0, c0);
+        StoreCell(rootPosition, root with
         {
             ColumnSpan = colSpan,
             RowSpan = rowSpan,
-            Alignment = center ? TextAlignment.Center : GetContent(r0, c0).Alignment
-        };
-        _content[new CellPosition(r0, c0)] = root;
+            Alignment = center ? TextAlignment.Center : root.Alignment
+        }, GetStoredText(rootPosition));
         for (int r = r0; r <= r1; r++)
         {
             for (int c = c0; c <= c1; c++)
             {
                 if (r == r0 && c == c0) continue;
-                _values.Remove(new CellPosition(r, c));
-                var before = GetStoredContent(r, c);
-                _content[new CellPosition(r, c)] = before with
+                StoreCell(new CellPosition(r, c), GetStoredContent(r, c) with
                 {
                     Value = CellValue.Empty,
                     Input = string.Empty,
@@ -1472,11 +1618,19 @@ public sealed class SheetModel
                     CachedText = null,
                     ColumnSpan = 1,
                     RowSpan = 1
-                };
+                }, string.Empty);
             }
         }
 
-        Changed?.Invoke(this, EventArgs.Empty);
+        _calculationDirty = true;
+        edit.Raise(SheetEvents.Cells | SheetEvents.Values);
+    }
+
+    private void DropMerge(CellMergeRange merge)
+    {
+        _merges.Remove(merge);
+        var position = new CellPosition(merge.StartRow, merge.StartColumn);
+        StoreCell(position, GetStoredContent(merge.StartRow, merge.StartColumn) with { ColumnSpan = 1, RowSpan = 1 }, GetStoredText(position));
     }
 
     public void Unmerge(int row, int column)
@@ -1485,62 +1639,76 @@ public sealed class SheetModel
         {
             if (_merges[i].Contains(row, column))
             {
-                var m = _merges[i];
-                _merges.RemoveAt(i);
-                var root = GetContent(m.StartRow, m.StartColumn) with
-                {
-                    ColumnSpan = 1,
-                    RowSpan = 1
-                };
-                _content[new CellPosition(m.StartRow, m.StartColumn)] = root;
-                Changed?.Invoke(this, EventArgs.Empty);
+                using var edit = BeginEdit("Unmerge cells", SheetAspects.Merges);
+                DropMerge(_merges[i]);
+                edit.Raise(SheetEvents.Cells);
                 return;
             }
         }
     }
 
+    /// <summary>Raised when a column width or row height changed.</summary>
+    public event Action? SizesChanged;
+
+    /// <summary>The width set for a column, in points, or null when it has the default width.</summary>
     public double? GetColumnWidth(int column) =>
         _customColumnWidths.TryGetValue(column, out var w) ? w : null;
     public void SetColumnWidth(int column, double width)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(column);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(column, ColumnCount);
-        _customColumnWidths[column] = width;
-        Changed?.Invoke(this, EventArgs.Empty);
+        if (GetColumnWidth(column) == width) return;
+        using var edit = BeginEdit("Column width");
+        StoreColumnWidth(column, width);
+        edit.Raise(SheetEvents.Sizes | SheetEvents.Cells);
+    }
+
+    private void StoreColumnWidth(int column, double width)
+    {
+        History.RecordColumnWidth(this, column);
+        RestoreColumnWidth(column, width);
     }
 
     public void SetColumnWidths(IReadOnlyList<double> widths)
     {
         ArgumentNullException.ThrowIfNull(widths);
+        using var edit = BeginEdit("Column width");
         for (int c = 0; c < Math.Min(ColumnCount, widths.Count); c++)
-            if (widths[c] > 0) _customColumnWidths[c] = widths[c];
-        Changed?.Invoke(this, EventArgs.Empty);
+            if (widths[c] > 0) StoreColumnWidth(c, widths[c]);
+        edit.Raise(SheetEvents.Sizes | SheetEvents.Cells);
     }
 
+    /// <summary>The height set for a row, in points, or null when it has the default height.</summary>
     public double? GetRowHeight(int row) =>
         _customRowHeights.TryGetValue(row, out var h) ? h : null;
     public void SetRowHeight(int row, double height)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(row);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(row, RowCount);
-        _customRowHeights[row] = height;
-        Changed?.Invoke(this, EventArgs.Empty);
+        if (GetRowHeight(row) == height) return;
+        using var edit = BeginEdit("Row height");
+        History.RecordRowHeight(this, row);
+        RestoreRowHeight(row, height);
+        edit.Raise(SheetEvents.Sizes | SheetEvents.Cells);
+    }
+
+    /// <summary>Returns a row to the default height.</summary>
+    internal void ClearRowHeight(int row)
+    {
+        if (GetRowHeight(row) is null) return;
+        using var edit = BeginEdit("Row height");
+        History.RecordRowHeight(this, row);
+        RestoreRowHeight(row, null);
+        edit.Raise(SheetEvents.Sizes | SheetEvents.Cells);
     }
 
     public IReadOnlyList<double>? GetExplicitColumnWidths()
     {
-        if (_customColumnWidths.Count == 0 && (ImportedWorksheet?.ColumnWidths is null || ImportedWorksheet.ColumnWidths.Count == 0))
+        if (_customColumnWidths.Count == 0)
             return null;
         var widths = new double[ColumnCount];
         for (int c = 0; c < ColumnCount; c++)
-        {
-            if (_customColumnWidths.TryGetValue(c, out var w))
-                widths[c] = w;
-            else if (ImportedWorksheet?.ColumnWidths is { Count: > 0 } iw && c < iw.Count)
-                widths[c] = iw[c];
-            else
-                widths[c] = 72;
-        }
+            widths[c] = _customColumnWidths.GetValueOrDefault(c, DefaultColumnWidth);
 
         return widths;
     }
@@ -1555,35 +1723,21 @@ public sealed class SheetModel
     {
         if (!_calculationDirty) return;
         _calculationDirty = false;
-        bool hasFormula = _content.Values.Any(c => c.Formula is not null)
-            || (ImportedWorksheet?.Rows.Any(r => r.Cells.Any(c => c.Formula is not null)) ?? false);
-        if (!hasFormula) { _formulaIssues = []; _dependencies = new Dictionary<CellAddress, IReadOnlySet<CellAddress>>(); return; }
+        if (_formulaCells.Count == 0 && _importedFormulaCells.Count == 0) { _formulaIssues = []; _dependencies = new Dictionary<CellAddress, IReadOnlySet<CellAddress>>(); return; }
         try
         {
             var result = SheetCalculation.Evaluate(this, GetStoredContent);
             _formulaIssues = result.Issues;
             _dependencies = result.Evaluation.Dependencies;
-            var formulaCells = new HashSet<CellPosition>();
-            foreach (var (p, c) in _content)
-                if (c.Formula is not null) formulaCells.Add(p);
-            if (ImportedWorksheet is not null)
-            {
-                foreach (var r in ImportedWorksheet.Rows)
-                    foreach (var c in r.Cells)
-                        if (c.Formula is not null) formulaCells.Add(new CellPosition(c.Address.Row, c.Address.Column));
-            }
-
-            foreach (var p in formulaCells)
+            foreach (var p in _formulaCells.Union(_importedFormulaCells).ToArray())
             {
                 var input = GetStoredContent(p.Row, p.Column);
                 if (input.Formula is null) continue;
                 var value = result.Evaluation.GetValue(p.Row, p.Column);
                 var cached = CellNumberFormatter.Format(value, input.NumberFormat, System.Globalization.CultureInfo.InvariantCulture).Text;
-                _content[p] = input with { Value = value, CachedText = cached };
-                if (cached.Length == 0)
-                    _values.Remove(p);
-                else
-                    _values[p] = cached;
+
+                // A result follows from the cells it refers to. It is not an edit, so it bypasses the history.
+                RestoreCell(p, new CellSnapshot(input with { Value = value, CachedText = cached }, cached.Length == 0 ? null : cached), calculationChanged: false);
             }
         }
         catch { _calculationDirty = true; throw; }

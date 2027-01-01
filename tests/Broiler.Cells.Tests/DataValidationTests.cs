@@ -49,11 +49,16 @@ public sealed class DataValidationTests
         Assert.Null(sheet.GetDataValidation(0, 0));
         Assert.Null(sheet.GetDataValidation(6, 6));
 
-        // Clear range
+        // Clear range: only the cleared cell loses its rule
         var clearRange = new CellRangeAddress(new CellAddress(2, 2), new CellAddress(2, 2));
         sheet.ClearDataValidations(clearRange);
-        Assert.Empty(sheet.DataValidations);
+        Assert.Null(sheet.GetDataValidation(2, 2));
+        Assert.NotNull(sheet.GetDataValidation(1, 1));
+        Assert.NotNull(sheet.GetDataValidation(5, 5));
         Assert.Equal(2, changeCount);
+        sheet.ClearDataValidations(range);
+        Assert.Empty(sheet.DataValidations);
+        changeCount = 2;
 
         // Re-add and remove
         sheet.AddDataValidation(dv);
@@ -604,4 +609,86 @@ public sealed class DataValidationTests
             public void Present(BRenderList renderList) { }
         }
     }
+
+    [Fact]
+    public void ReplacingOneCellOfARuleKeepsTheOtherFive()
+    {
+        var sheet = CellsFixtures.WithListRules();
+        var original = sheet.DataValidations[0];
+        int events = 0;
+        sheet.DataValidationsChanged += () => events++;
+
+        Assert.True(sheet.SetDataValidation(CellsFixtures.Range("A2"), CellsFixtures.ListRule("Maybe", "A2")));
+
+        Assert.Equal(1, events);
+        Assert.Equal(["A1", "B1", "B2", "A3", "B3"], sheet.Where("A1:F9", (r, c) => sheet.GetDataValidation(r, c)?.Formula1 == "Yes,No"));
+        Assert.Equal(["A2"], sheet.Where("A1:F9", (r, c) => sheet.GetDataValidation(r, c)?.Formula1 == "Maybe"));
+        Assert.Equal(["D5", "D6"], sheet.Where("A1:F9", (r, c) => sheet.GetDataValidation(r, c)?.Formula1 == "Red,Green"));
+
+        // Everything but the ranges is still what the user set up.
+        Assert.Equal(original with { Ranges = [] }, sheet.DataValidations[0] with { Ranges = [] });
+        Assert.Equal(DataValidationErrorStyle.Warning, sheet.DataValidations[0].ErrorStyle);
+        Assert.Equal("Choose from the list.", sheet.DataValidations[0].ErrorMessage);
+    }
+
+    [Fact]
+    public void ClearingTheMiddleOfAThreeByThreeRuleKeepsEightCells()
+    {
+        var sheet = new SheetModel(10, 10);
+        sheet.AddDataValidation(CellsFixtures.ListRule("a,b", "B2:D4"));
+
+        Assert.True(sheet.ClearDataValidations(CellsFixtures.Range("C3")));
+
+        Assert.Equal(["B2", "C2", "D2", "B3", "D3", "B4", "C4", "D4"],
+            sheet.Where("A1:J10", (r, c) => sheet.GetDataValidation(r, c) is not null));
+        Assert.Single(sheet.DataValidations);
+    }
+
+    [Fact]
+    public void ClearingAcrossSeveralRulesAndRangesTouchesOnlyTheTarget()
+    {
+        var sheet = new SheetModel(20, 20);
+        sheet.AddDataValidation(CellsFixtures.ListRule("first", "A1:B2", "D1:D4"));
+        sheet.AddDataValidation(CellsFixtures.ListRule("second", "A2:D3"));
+        sheet.AddDataValidation(CellsFixtures.ListRule("third", "H8"));
+        var untouched = sheet.DataValidations[2];
+
+        sheet.ClearDataValidations(CellsFixtures.Range("A2:D2"));
+
+        string Rule(int r, int c) => sheet.GetDataValidation(r, c)?.Formula1 ?? "-";
+        Assert.Equal("first first - first", string.Join(' ', Enumerable.Range(0, 4).Select(c => Rule(0, c))));
+        Assert.Equal("- - - -", string.Join(' ', Enumerable.Range(0, 4).Select(c => Rule(1, c))));
+        Assert.Equal("second second second second", string.Join(' ', Enumerable.Range(0, 4).Select(c => Rule(2, c))));
+        Assert.Equal("first", Rule(3, 3));
+        Assert.Equal(["first", "second", "third"], sheet.DataValidations.Select(v => v.Formula1));
+        Assert.Same(untouched, sheet.DataValidations[2]);
+    }
+
+    [Fact]
+    public void ApplyingARuleThatIsAlreadyThereChangesNothing()
+    {
+        var sheet = CellsFixtures.WithListRules();
+        int events = 0;
+        sheet.DataValidationsChanged += () => events++;
+
+        Assert.False(sheet.SetDataValidation(CellsFixtures.Range("A2"), CellsFixtures.ListRule("Yes,No", "A2")));
+        Assert.False(sheet.ClearDataValidations(CellsFixtures.Range("F1:F9")));
+
+        Assert.Equal(0, events);
+        Assert.Equal(2, sheet.DataValidations.Count);
+    }
+
+    [Fact]
+    public void RulesAtTheSameAddressOnAnotherSheetAreLeftAlone()
+    {
+        var workbook = CellsFixtures.TwoSheets();
+        foreach (var worksheet in workbook.Sheets)
+            worksheet.Sheet.AddDataValidation(CellsFixtures.ListRule("Yes,No", "A1:B3"));
+
+        workbook.Sheets[0].Sheet.ClearDataValidations(CellsFixtures.Range("A1:B3"));
+
+        Assert.Empty(workbook.Sheets[0].Sheet.DataValidations);
+        Assert.Equal(6, workbook.Sheets[1].Sheet.Where("A1:T20", (r, c) => workbook.Sheets[1].Sheet.GetDataValidation(r, c) is not null).Length);
+    }
+
 }

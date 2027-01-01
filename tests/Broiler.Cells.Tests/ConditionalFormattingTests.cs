@@ -457,4 +457,106 @@ public sealed class ConditionalFormattingTests
             public void Present(BRenderList renderList) { }
         }
     }
+
+    private static readonly ConditionalFormatStyle Marked = new(Shading: BColor.Red);
+
+    private static string[] MarkedCells(SheetModel sheet, string range) =>
+        sheet.Where(range, (r, c) => ConditionalFormatEngine.Evaluate(sheet, r, c)?.Shading == BColor.Red);
+
+    private static SheetModel Column(params string[] values)
+    {
+        var sheet = new SheetModel(20, 20);
+        for (int row = 0; row < values.Length; row++)
+            sheet.SetInput(row, 0, values[row]);
+        return sheet;
+    }
+
+    [Fact]
+    public void ClearingOneCellKeepsAValueComparisonOnTheOthers()
+    {
+        var sheet = Column("5", "50", "500", "7", "70");
+        var rule = new ConditionalFormatRule(ConditionalFormatRuleType.CellIs, ConditionalFormatOperator.GreaterThan, "10", Style: Marked, StopIfTrue: true, Priority: 3);
+        sheet.AddConditionalFormat(CellsFixtures.Highlight(rule, "A1:A5"));
+        Assert.Equal(["A2", "A3", "A5"], MarkedCells(sheet, "A1:B6"));
+        int events = 0;
+        sheet.ConditionalFormatsChanged += () => events++;
+
+        Assert.True(sheet.ClearConditionalFormats(CellsFixtures.Range("A3")));
+
+        Assert.Equal(1, events);
+        Assert.Equal(["A2", "A5"], MarkedCells(sheet, "A1:B6"));
+        var format = Assert.Single(sheet.ConditionalFormats);
+        Assert.Same(rule, Assert.Single(format.Rules));
+        Assert.Empty(sheet.GetFormatsRescopedByClearing(CellsFixtures.Range("A2")));
+    }
+
+    [Fact]
+    public void ClearingAPartOfSeveralFormatsKeepsTheirOrder()
+    {
+        var sheet = Column("20", "20");
+        ConditionalFormat Above(string value, BColor color, params string[] ranges) => CellsFixtures.Highlight(
+            new ConditionalFormatRule(ConditionalFormatRuleType.CellIs, ConditionalFormatOperator.GreaterThan, value, Style: new(Shading: color)), ranges);
+        sheet.AddConditionalFormat(Above("1", BColor.Green, "A1:A2"));
+        sheet.AddConditionalFormat(Above("2", BColor.Red, "A2", "C3"));
+        sheet.AddConditionalFormat(Above("3", BColor.Blue, "A1:A2"));
+
+        sheet.ClearConditionalFormats(CellsFixtures.Range("A1"));
+
+        Assert.Equal(["A2", "A2, C3", "A2"], sheet.ConditionalFormats.Select(f => CellRanges.Describe(f.Ranges)));
+        Assert.Equal(["1", "2", "3"], sheet.ConditionalFormats.Select(f => f.Rules[0].Formula1));
+        Assert.Null(ConditionalFormatEngine.Evaluate(sheet, 0, 0));
+    }
+
+    [Fact]
+    public void DuplicatesAreStillFoundAcrossTheCellsAroundACut()
+    {
+        // A1 and A5 match each other. A3 is cut out of the rule between them.
+        var sheet = Column("same", "one", "two", "three", "same");
+        sheet.AddConditionalFormat(CellsFixtures.Highlight(new ConditionalFormatRule(ConditionalFormatRuleType.DuplicateValues, Style: Marked), "A1:A5"));
+        Assert.Equal(["A1", "A5"], MarkedCells(sheet, "A1:A5"));
+
+        Assert.Single(sheet.GetFormatsRescopedByClearing(CellsFixtures.Range("A3")));
+        sheet.ClearConditionalFormats(CellsFixtures.Range("A3"));
+
+        Assert.Equal(["A1", "A5"], MarkedCells(sheet, "A1:A5"));
+
+        // The cut cell no longer takes part, and overlapping ranges do not make a cell its own duplicate.
+        sheet.SetInput(2, 0, "one");
+        Assert.Equal(["A1", "A5"], MarkedCells(sheet, "A1:A5"));
+        sheet.ClearConditionalFormats();
+        sheet.AddConditionalFormat(CellsFixtures.Highlight(new ConditionalFormatRule(ConditionalFormatRuleType.DuplicateValues, Style: Marked), "A1:A2", "A2:A4"));
+        Assert.Equal(["A2", "A3"], MarkedCells(sheet, "A1:A5"));
+    }
+
+    [Fact]
+    public void UniqueValuesFollowEditsAfterACut()
+    {
+        var sheet = Column("a", "b", "a", "c");
+        sheet.AddConditionalFormat(CellsFixtures.Highlight(new ConditionalFormatRule(ConditionalFormatRuleType.UniqueValues, Style: Marked), "A1:A4"));
+        Assert.Equal(["A2", "A4"], MarkedCells(sheet, "A1:A4"));
+        sheet.SetInput(3, 0, "B");
+        Assert.Equal([], MarkedCells(sheet, "A1:A4"));
+        sheet.ClearConditionalFormats(CellsFixtures.Range("A2"));
+        Assert.Equal(["A4"], MarkedCells(sheet, "A1:A4"));
+    }
+
+    [Fact]
+    public void ColorScaleKeepsOneScaleAcrossTheCellsAroundACut()
+    {
+        var sheet = Column("0", "25", "50", "75", "100");
+        var scale = new ColorScaleConfiguration(BColor.Black, BColor.White);
+        sheet.AddConditionalFormat(CellsFixtures.Highlight(new ConditionalFormatRule(ConditionalFormatRuleType.ColorScale, ColorScale: scale), "A1:A5"));
+        var before = Enumerable.Range(0, 5).Select(r => ConditionalFormatEngine.Evaluate(sheet, r, 0)?.Shading).ToArray();
+
+        sheet.ClearConditionalFormats(CellsFixtures.Range("A3"));
+
+        var after = Enumerable.Range(0, 5).Select(r => ConditionalFormatEngine.Evaluate(sheet, r, 0)?.Shading).ToArray();
+        Assert.Null(after[2]);
+        Assert.Equal([before[0], before[1], before[3], before[4]], new[] { after[0], after[1], after[3], after[4] });
+
+        // A scale with fixed limits does not depend on the other cells at all.
+        Assert.False(ConditionalFormatEngine.DependsOnRange(new ConditionalFormatRule(ConditionalFormatRuleType.ColorScale,
+            ColorScale: scale with { MinValue = 0, MaxValue = 100 })));
+    }
+
 }

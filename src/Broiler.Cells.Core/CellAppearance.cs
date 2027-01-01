@@ -16,6 +16,7 @@ public static class CellAppearance
     public static void ApplyBorders(SheetModel sheet, IReadOnlySet<CellPosition> selection,
         CellBorderPreset preset, BColor color, double width = 1, TableBorderStyle style = TableBorderStyle.Solid)
     {
+        using var change = sheet.BeginChange("Borders");
         var border = new TableBorder(color, width, style);
         foreach (var cell in selection)
         {

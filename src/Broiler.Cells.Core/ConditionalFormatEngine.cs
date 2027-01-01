@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Broiler.Documents.Model;
 using Broiler.Documents.Model.Spreadsheets;
 using Broiler.Graphics.Color;
@@ -13,6 +14,18 @@ namespace Broiler.Cells.Core;
 /// </summary>
 public static class ConditionalFormatEngine
 {
+    private static readonly ConditionalWeakTable<SheetModel, ScopeCache> Scopes = [];
+
+    /// <summary>
+    /// Whether a rule judges a cell by the other cells its format covers, rather than by the cell's own value alone.
+    /// </summary>
+    public static bool DependsOnRange(ConditionalFormatRule rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        return rule.Type is ConditionalFormatRuleType.DuplicateValues or ConditionalFormatRuleType.UniqueValues
+            || (rule.Type == ConditionalFormatRuleType.ColorScale && rule.ColorScale is not { MinValue: not null, MaxValue: not null });
+    }
+
     /// <summary>
     /// Evaluates all active conditional formatting rules applicable to the specified cell.
     /// Returns the combined effective styling attributes, or null if no rule applies.
@@ -28,22 +41,12 @@ public static class ConditionalFormatEngine
 
         foreach (var format in sheet.ConditionalFormats)
         {
-            CellRangeAddress? matchedRange = null;
-            foreach (var r in format.Ranges)
-            {
-                if (r.Contains(row, col))
-                {
-                    matchedRange = r;
-                    break;
-                }
-            }
-
-            if (matchedRange is null)
+            if (!Covers(format, row, col))
                 continue;
 
             foreach (var rule in format.Rules)
             {
-                var ruleStyle = EvaluateRule(rule, sheet, row, col, matchedRange.Value);
+                var ruleStyle = EvaluateRule(rule, sheet, row, col, format);
                 if (ruleStyle is not null)
                 {
                     effectiveStyle = MergeStyles(effectiveStyle, ruleStyle);
@@ -56,12 +59,23 @@ public static class ConditionalFormatEngine
         return effectiveStyle;
     }
 
+    private static bool Covers(ConditionalFormat format, int row, int col)
+    {
+        for (int i = 0; i < format.Ranges.Count; i++)
+        {
+            if (format.Ranges[i].Contains(row, col))
+                return true;
+        }
+
+        return false;
+    }
+
     private static ConditionalFormatStyle? EvaluateRule(
         ConditionalFormatRule rule,
         SheetModel sheet,
         int row,
         int col,
-        CellRangeAddress range)
+        ConditionalFormat format)
     {
         var content = sheet.GetContent(row, col);
         string text = sheet[row, col];
@@ -115,14 +129,10 @@ public static class ConditionalFormatEngine
                 return null;
 
             case ConditionalFormatRuleType.DuplicateValues:
-                if (IsDuplicate(sheet, row, col, text, range))
-                    return rule.Style;
-                return null;
+                return GetScope(sheet, format).CountOf(text) > 1 ? rule.Style : null;
 
             case ConditionalFormatRuleType.UniqueValues:
-                if (IsUnique(sheet, row, col, text, range))
-                    return rule.Style;
-                return null;
+                return GetScope(sheet, format).CountOf(text) == 1 ? rule.Style : null;
 
             case ConditionalFormatRuleType.Expression:
                 if (EvaluateExpression(rule.Formula1, text, numVal))
@@ -131,7 +141,7 @@ public static class ConditionalFormatEngine
 
             case ConditionalFormatRuleType.ColorScale:
                 if (rule.ColorScale is { } cs && numVal.HasValue)
-                    return EvaluateColorScale(cs, numVal.Value, sheet, range);
+                    return EvaluateColorScale(cs, numVal.Value, sheet, format);
                 return null;
 
             default:
@@ -198,58 +208,84 @@ public static class ConditionalFormatEngine
         return textMatch ? rule.Style : null;
     }
 
-    private static bool IsDuplicate(SheetModel sheet, int targetRow, int targetCol, string text, CellRangeAddress range)
+    /// <summary>
+    /// What a format's rules need to know about all the cells it covers. A format is one unit even when its ranges
+    /// are separate, so cutting a cell out of the middle leaves the cells around it compared with each other.
+    /// </summary>
+    private static Scope GetScope(SheetModel sheet, ConditionalFormat format)
     {
-        if (string.IsNullOrEmpty(text))
-            return false;
-
-        int startR = Math.Max(0, range.StartRow);
-        int endR = Math.Min(sheet.RowCount - 1, range.EndRow);
-        int startC = Math.Max(0, range.StartCol);
-        int endC = Math.Min(sheet.ColumnCount - 1, range.EndCol);
-
-        int count = 0;
-        for (int r = startR; r <= endR; r++)
+        // Reading a cell may calculate the sheet, so let that happen before looking at the version.
+        _ = sheet.FormulaIssues;
+        var cache = Scopes.GetOrCreateValue(sheet);
+        if (cache.Version != sheet.ContentVersion)
         {
-            for (int c = startC; c <= endC; c++)
-            {
-                if (string.Equals(sheet[r, c], text, StringComparison.OrdinalIgnoreCase))
-                {
-                    count++;
-                    if (count > 1)
-                        return true;
-                }
-            }
+            cache.Formats.Clear();
+            cache.Version = sheet.ContentVersion;
         }
 
-        return false;
+        if (!cache.Formats.TryGetValue(format, out var scope))
+            cache.Formats[format] = scope = Scope.Read(sheet, format.Ranges);
+        return scope;
     }
 
-    private static bool IsUnique(SheetModel sheet, int targetRow, int targetCol, string text, CellRangeAddress range)
+    private sealed class ScopeCache
     {
-        if (string.IsNullOrEmpty(text))
-            return false;
+        public long Version { get; set; } = -1;
+        public Dictionary<ConditionalFormat, Scope> Formats { get; } = new(ReferenceEqualityComparer.Instance);
+    }
 
-        int startR = Math.Max(0, range.StartRow);
-        int endR = Math.Min(sheet.RowCount - 1, range.EndRow);
-        int startC = Math.Max(0, range.StartCol);
-        int endC = Math.Min(sheet.ColumnCount - 1, range.EndCol);
+    private sealed class Scope
+    {
+        private readonly Dictionary<string, int> _texts = new(StringComparer.OrdinalIgnoreCase);
 
-        int count = 0;
-        for (int r = startR; r <= endR; r++)
+        public double Minimum { get; private set; } = double.MaxValue;
+        public double Maximum { get; private set; } = double.MinValue;
+
+        public int CountOf(string text) => text.Length == 0 ? 0 : _texts.GetValueOrDefault(text);
+
+        public static Scope Read(SheetModel sheet, IReadOnlyList<CellRangeAddress> ranges)
         {
-            for (int c = startC; c <= endC; c++)
+            var scope = new Scope();
+            for (int i = 0; i < ranges.Count; i++)
             {
-                if (string.Equals(sheet[r, c], text, StringComparison.OrdinalIgnoreCase))
+                var range = ranges[i];
+                int lastRow = Math.Min(sheet.RowCount - 1, range.EndRow);
+                int lastColumn = Math.Min(sheet.ColumnCount - 1, range.EndCol);
+                for (int row = Math.Max(0, range.StartRow); row <= lastRow; row++)
                 {
-                    count++;
-                    if (count > 1)
-                        return false;
+                    for (int column = Math.Max(0, range.StartCol); column <= lastColumn; column++)
+                    {
+                        if (!IsInEarlierRange(ranges, i, row, column))
+                            scope.Add(sheet.GetContent(row, column), sheet[row, column]);
+                    }
                 }
             }
+
+            return scope;
         }
 
-        return count == 1;
+        // A cell that lies in several ranges of one format still counts once.
+        private static bool IsInEarlierRange(IReadOnlyList<CellRangeAddress> ranges, int index, int row, int column)
+        {
+            for (int i = 0; i < index; i++)
+            {
+                if (ranges[i].Contains(row, column))
+                    return true;
+            }
+
+            return false;
+        }
+
+        private void Add(CellContent content, string text)
+        {
+            if (text.Length > 0)
+                _texts[text] = _texts.GetValueOrDefault(text) + 1;
+            if (GetNumericValue(content, text) is { } number)
+            {
+                Minimum = Math.Min(Minimum, number);
+                Maximum = Math.Max(Maximum, number);
+            }
+        }
     }
 
     private static bool EvaluateExpression(string? formula, string text, double? numVal)
@@ -277,30 +313,16 @@ public static class ConditionalFormatEngine
         ColorScaleConfiguration cs,
         double numVal,
         SheetModel sheet,
-        CellRangeAddress range)
+        ConditionalFormat format)
     {
         double min = cs.MinValue ?? double.MaxValue;
         double max = cs.MaxValue ?? double.MinValue;
 
         if (cs.MinValue is null || cs.MaxValue is null)
         {
-            int startR = Math.Max(0, range.StartRow);
-            int endR = Math.Min(sheet.RowCount - 1, range.EndRow);
-            int startC = Math.Max(0, range.StartCol);
-            int endC = Math.Min(sheet.ColumnCount - 1, range.EndCol);
-
-            for (int r = startR; r <= endR; r++)
-            {
-                for (int c = startC; c <= endC; c++)
-                {
-                    var val = GetNumericValue(sheet.GetContent(r, c), sheet[r, c]);
-                    if (val.HasValue)
-                    {
-                        if (cs.MinValue is null && val.Value < min) min = val.Value;
-                        if (cs.MaxValue is null && val.Value > max) max = val.Value;
-                    }
-                }
-            }
+            var scope = GetScope(sheet, format);
+            min = cs.MinValue ?? scope.Minimum;
+            max = cs.MaxValue ?? scope.Maximum;
 
             if (min > max)
             {
