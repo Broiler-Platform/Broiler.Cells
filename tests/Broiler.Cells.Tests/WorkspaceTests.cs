@@ -546,22 +546,34 @@ public sealed class WorkspaceTests
     [InlineData(1000)]
     [InlineData(700)]
     [InlineData(390)]
+    [InlineData(300)]
     public void LongWorksheetNamesStayInTheirBar(double width)
     {
         using var stage = new CellsStage(width: width, height: 500, compactMode: width < 400);
-        for (int i = 0; i < 6; i++)
+        string[] names = [.. Enumerable.Range(1, 7).Select(i => $"{i} a rather long worksheet name")];
+        stage.View.RenameWorksheet(names[0]);
+        foreach (string name in names.Skip(1))
         {
             stage.View.AddWorksheet();
-            stage.View.RenameWorksheet($"{i} a rather long name for a tab");
+            stage.View.RenameWorksheet(name);
         }
 
-        stage.Frame();
+        // Going through all of them, the current tab is always completely visible, and each worksheet has its turn.
         var strip = stage.View.WorksheetTabs;
-        Assert.Equal(stage.View.Workbook.SelectedSheet.Id, strip.SelectedTab!.Id);
+        for (int i = 0; i < names.Length; i++)
+        {
+            stage.Press("Ctrl+PageDown");
+            Assert.Equal(names[i], stage.View.Workbook.SelectedSheet.Name);
+            Assert.Equal(stage.View.Workbook.SelectedSheet.Id, strip.SelectedTab!.Id);
+            foreach (int tab in Enumerable.Range(0, strip.Tabs.Count))
+                Assert.True(strip.GetTabHeaderBounds(tab).Right <= strip.Bounds.Right + 0.5, $"{strip.Tabs[tab].Header} leaves the bar");
+            Assert.StartsWith(strip.SelectedTab.Header.TrimEnd('…'), names[i]);
+        }
+
         Assert.True(strip.Bounds.Right <= stage.Button("Add worksheet").Bounds.Left);
-        Assert.True(strip.GetTabHeaderBounds(strip.SelectedIndex).Left < strip.Bounds.Right);
         stage.View.BeginRenameWorksheet();
         stage.Frame();
+        Assert.Equal(names[^1], stage.View.WorksheetNameEdit.Text);
         Assert.True(stage.View.WorksheetNameEdit.Bounds.Right <= strip.Bounds.Right + 0.5);
         Assert.True(stage.View.WorksheetNameEdit.Bounds.Left >= strip.Bounds.Left - 0.5);
     }

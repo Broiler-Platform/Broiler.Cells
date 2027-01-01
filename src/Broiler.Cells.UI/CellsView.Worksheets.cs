@@ -1,5 +1,6 @@
 using Broiler.Cells.Core;
 using Broiler.Graphics.Geometry;
+using Broiler.Graphics.Text;
 using Broiler.Input.Mouse;
 using Broiler.UI;
 using Broiler.UI.Button.Standard;
@@ -28,7 +29,7 @@ public partial class CellsView
     private WorksheetModel? _displayedWorksheet;
     private bool _isShowingWorksheet;
     private string? _pendingRemoval;
-    private int _tabPageSize = 4;
+    private double _tabsWidth = 440;
     private bool _updatingTabs;
     private UiTimestamp _lastTabPress;
     private string? _lastTabPressed;
@@ -218,7 +219,7 @@ public partial class CellsView
                 RenameWorksheet(_sheetName.Text);
             EndRename(returnFocus: keepOpenOnError);
         }
-        catch (ArgumentException error)
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException)
         {
             SetStatus(error.Message);
             Session?.AnnounceStatus(_sheetName, error.Message);
@@ -330,16 +331,55 @@ public partial class CellsView
 
     private void RefreshWorksheetTabs()
     {
+        var page = GetTabPage();
         _updatingTabs = true;
         try
         {
-            foreach (var tab in _sheetTabs.Tabs.ToArray()) _sheetTabs.RemoveTab(tab.Id);
-            int start = _workbook.SelectedIndex / _tabPageSize * _tabPageSize;
-            foreach (var sheet in _workbook.Sheets.Skip(start).Take(_tabPageSize)) _sheetTabs.AddTab(sheet.Id, sheet.Name);
+            if (!_sheetTabs.Tabs.Select(t => (t.Id, t.Header)).SequenceEqual(page))
+            {
+                foreach (var tab in _sheetTabs.Tabs.ToArray()) _sheetTabs.RemoveTab(tab.Id);
+                foreach (var (id, header) in page) _sheetTabs.AddTab(id, header);
+                Invalidate(UiInvalidationKind.Measure);
+            }
+
             _sheetTabs.SelectTab(_workbook.SelectedSheet.Id);
         }
         finally { _updatingTabs = false; }
         _previousSheet.IsEnabled = _nextSheet.IsEnabled = _workbook.Sheets.Count > 1;
-        Invalidate(UiInvalidationKind.Measure);
+    }
+
+    /// <summary>
+    /// The tabs to show: as many worksheets as fit into the bar side by side, in pages, and the page that holds the current
+    /// one. A name is only shortened when it does not fit alone.
+    /// </summary>
+    private (string Id, string Header)[] GetTabPage()
+    {
+        int first = 0, count = 0;
+        double used = 0;
+        for (int i = 0; i < _workbook.Sheets.Count; i++)
+        {
+            double width = TabWidth(_workbook.Sheets[i].Name);
+            if (i > first && used + width > _tabsWidth)
+            {
+                if (i > _workbook.SelectedIndex)
+                    break;
+                (first, used) = (i, 0);
+            }
+
+            used += width;
+            count = i - first + 1;
+        }
+
+        return [.. _workbook.Sheets.Skip(first).Take(count).Select(s => (s.Id, Shorten(s.Name)))];
+
+        double TabWidth(string name) => Math.Max(48, BTextMeasurer.MeasureAdvance(name, _sheetTabs.Font) + _sheetTabs.HeaderPaddingX * 2);
+
+        string Shorten(string name)
+        {
+            string text = name;
+            for (int length = name.Length - 1; length > 0 && TabWidth(text) > _tabsWidth; length--)
+                text = name[..length] + "…";
+            return text;
+        }
     }
 }

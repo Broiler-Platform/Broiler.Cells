@@ -116,6 +116,45 @@ public sealed class EntryAndSearchTests
     }
 
     [Fact]
+    public void ApplyValueEntersWhatIsBeingTypedOnce()
+    {
+        using var stage = new CellsStage();
+        stage.Pick(stage.View.EntryModeList.Element, "Text");
+        stage.Select("B2");
+        stage.Click(stage.View.CellEditLine.EditBox);
+        stage.Edit("Cell content editor").SelectAll();
+        stage.Type("0042");
+        ApplyValue();
+        Assert.Equal("0042", stage.Sheet[1, 1]);
+        Assert.Null(stage.View.CellControl.Grid.Draft);
+        Assert.Equal(1, stage.History.RetainedOperations);
+        stage.Press("Escape", "Ctrl+Z");
+        Assert.Equal(12, stage.Sheet.GetContent(1, 1).Value.Number);
+
+        // Without a change, it reads the same content in another mode.
+        stage.Pick(stage.View.EntryModeList.Element, "Text");
+        ApplyValue();
+        Assert.Equal("12", stage.Sheet.GetContent(1, 1).Value.Text);
+
+        // What the cell refuses stays in the editor, like with Enter.
+        stage.Pick(stage.View.EntryModeList.Element, "Number");
+        stage.Click(stage.View.CellEditLine.EditBox);
+        stage.Edit("Cell content editor").SelectAll();
+        stage.Type("twelve");
+        ApplyValue();
+        Assert.Equal("twelve", stage.View.CellControl.Grid.Draft);
+        Assert.Equal("12", stage.Sheet[1, 1]);
+        stage.Press("Escape", "Escape");
+        stage.Pick(stage.View.EntryModeList.Element, "Auto");
+        stage.Sheet.AddDataValidation(new DataValidation([Range("B2")], DataValidationType.List, Formula1: "Yes,No"));
+        ApplyValue();
+        Assert.True(stage.View.IsValidationAlertVisible);
+
+        void ApplyValue() =>
+            stage.Click(Assert.Single(CellsStage.Descendants(stage.View).OfType<Broiler.UI.Button.Standard.StandardButton>(), b => b.Text == "Apply value"));
+    }
+
+    [Fact]
     public void TheOfferIsOnlyForTheCellThatWasJustTyped()
     {
         using var stage = new CellsStage();

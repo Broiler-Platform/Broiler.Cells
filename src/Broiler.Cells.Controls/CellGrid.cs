@@ -960,6 +960,11 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         return true;
     }
 
+    /// <summary>
+    /// Enters a value as if it had been typed. It replaces what is being typed into the same cell. A value that the cell
+    /// refuses changes nothing, and <see cref="LastInputError"/> says why.
+    /// </summary>
+    /// <param name="force">Reads the text again even when the cell already has it, such as after choosing another entry mode.</param>
     public void SetCellValue(CellPosition position, string value, bool force = false)
     {
         int row = position.Row;
@@ -970,32 +975,33 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(col, Sheet.ColumnCount);
 
         value ??= string.Empty;
-
-        // The value replaces whatever was being typed into the same cell.
-        if (_isEditing && _editingRow == row && _editingCol == col)
-            EndEditing();
+        bool replacesDraft = _isEditing && _editingRow == row && _editingCol == col;
         string oldValue = Sheet[row, col];
         if (!force && Sheet.GetEditText(row, col) == value)
-            return;
-
-        if (!force)
         {
-            var validationResult = DataValidationEngine.Validate(Sheet, row, col, value);
-            if (!validationResult.IsValid)
+            if (replacesDraft)
+                EndEditing();
+            return;
+        }
+
+        var validationResult = DataValidationEngine.Validate(Sheet, row, col, value);
+        if (!validationResult.IsValid)
+        {
+            ValidationFailed?.Invoke(row, col, validationResult);
+            if (validationResult.ErrorStyle == DataValidationErrorStyle.Stop)
             {
-                ValidationFailed?.Invoke(row, col, validationResult);
-                if (validationResult.ErrorStyle == DataValidationErrorStyle.Stop)
-                {
-                    LastInputError = validationResult.ErrorMessage;
-                    return;
-                }
+                LastInputError = validationResult.ErrorMessage;
+                return;
             }
         }
 
         bool applied = false;
         Change($"Edit {position.ToAddress()}", () => applied = ApplyInput(row, col, value, ModeFor(row, col, value), force));
-        if (applied)
-            CellCommitted?.Invoke(this, new CellCommittedEventArgs(position, oldValue, Sheet[row, col]));
+        if (!applied)
+            return;
+        if (replacesDraft)
+            EndEditing();
+        CellCommitted?.Invoke(this, new CellCommittedEventArgs(position, oldValue, Sheet[row, col]));
     }
 
     /// <summary>

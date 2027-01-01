@@ -323,10 +323,13 @@ public partial class CellsView : UiElement
     /// <summary>The list of number format presets. It shows Custom for a format that is none of them.</summary>
     public ChoiceList<string> NumberFormatList => _preset;
 
+    /// <summary>Reads a text in the chosen entry mode and enters it into the active cell, even if the cell has it already.</summary>
     public void ApplySelectedInput(string input)
     {
         if (_cellControl.SelectedCell is { } selected)
             _cellControl.Grid.SetCellValue(selected, input, force: true);
+        if (!_cellControl.IsEditing)
+            _cellControl.Grid.Focus();
     }
 
     /// <summary>The button that appears after an expression was typed in a mode that keeps it as text.</summary>

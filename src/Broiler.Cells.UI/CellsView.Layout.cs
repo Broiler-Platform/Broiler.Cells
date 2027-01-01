@@ -130,10 +130,9 @@ public partial class CellsView
         double actions = isCompact ? 30 + 2 + 30 : 30 + 2 + 70 + 2 + 120;
         double tabsWidth = Math.Max(0, bar.Width - 56 - 4 - actions - 8);
 
-        int pageSize = Math.Max(1, (int)(tabsWidth / 110));
-        if (pageSize != _tabPageSize)
+        if (_tabsWidth != tabsWidth)
         {
-            _tabPageSize = pageSize;
+            _tabsWidth = tabsWidth;
             RefreshWorksheetTabs();
         }
 
