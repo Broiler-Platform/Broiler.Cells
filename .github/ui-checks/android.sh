@@ -5,7 +5,7 @@ set -uo pipefail
 out=$PWD/artifacts/android; mkdir -p "$out"
 export PATH=$PATH:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin
 export ANDROID_AVD_HOME=$HOME/.android/avd; mkdir -p "$ANDROID_AVD_HOME"
-image="system-images;android-36;google_apis;x86_64"
+image="system-images;android-${API:-36};google_apis;x86_64"
 
 yes 2>/dev/null | sdkmanager --licenses > /dev/null
 sdkmanager "platform-tools" "emulator" "$image" > "$out/sdk.log" 2>&1 || tail -5 "$out/sdk.log"
@@ -36,29 +36,29 @@ shot() {
   echo "$1: keyboard $(adb shell dumpsys input_method | tr -d '\r' | grep -oE 'mInputShown=[a-z]+' | head -1 | cut -d= -f2) $(info | grep -oE 'type=ime frame=\[[0-9,]+\]\[[0-9,]+\] visible=[a-z]+' | head -1), in front $(info | grep -oE 'mCurrentFocus=[^}]*' | head -1 | sed 's/.* //')"
 }
 
+raw() { adb shell input tap $1 $2; sleep 0.5; } # A key of the on-screen keyboard, in pixels.
+
 start; measure; shot 01-start
-tap 296 272; shot 02-cell
-twice 296 272; shot 03-edit
-adb shell input text hello; sleep 1; shot 04-typed
-key KEYCODE_ENTER; shot 05-entered
-tap 332 14; shot 06-menu
-key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_ENTER; shot 07-validation
+twice 296 272; raw 460 1865; raw 808 1712; shot 02-typed-by-touch
+raw 992 2179; shot 03-enter-by-touch
+twice 200 700; adb shell input text low; sleep 1; shot 04-low-cell
+raw 992 2179; shot 05-low-entered
+tap 332 14; key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_ENTER; shot 06-validation
+key KEYCODE_BACK; shot 07-back
 key KEYCODE_BACK; shot 08-back
 key KEYCODE_BACK; shot 09-back
 key KEYCODE_BACK; shot 10-back
-key KEYCODE_BACK; shot 11-back
-adb shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_F; sleep 1.5; shot 12-find
-key KEYCODE_BACK KEYCODE_BACK
-twice 200 700; shot 13-low-cell
-adb shell input text low; sleep 1; shot 14-low-typed
-key KEYCODE_ENTER
-adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 4; shot 15-landscape
-adb shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_H; sleep 1.5; shot 16-landscape-replace
-adb shell settings put system user_rotation 0; sleep 2
+key KEYCODE_HOME; start; shot 11-returned
+adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 4; shot 12-landscape
+adb shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_H; sleep 2; shot 13-landscape-replace
+key KEYCODE_BACK; key KEYCODE_BACK; adb shell settings put system user_rotation 0; sleep 3; shot 14-portrait
+key KEYCODE_BACK; shot 15-question
+key KEYCODE_TAB KEYCODE_ENTER; sleep 2; shot 16-discarded
+echo "process after Discard: $(adb shell pidof org.broiler.cells || echo none)"
 adb shell am force-stop org.broiler.cells; adb shell wm size 720x1280; adb shell wm density 320; sleep 3
 start; measure; shot 17-small
-tap 332 14; key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_ENTER; shot 18-small-sort
-echo "--- errors"; adb logcat -d | grep -E "FATAL|mono-rt|DOTNET|OnBackInvoked" | tail -15
+tap 332 14; key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_ENTER; sleep 1; shot 18-small-validation
+echo "--- crashes"; adb logcat -d -b crash | cut -c1-220 | head -60
 adb emu kill > /dev/null 2>&1
 
 # The pictures as text, for readers who only have the log.

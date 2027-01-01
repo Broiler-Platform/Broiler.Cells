@@ -53,9 +53,14 @@ jobs:
           path: artifacts/nvda
 
   android:
-    name: Android on an emulator
+    name: Android ${{ matrix.api }} on an emulator
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [36, 30]
 
     steps:
       - name: Check out
@@ -77,11 +82,13 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Use the program
+        env:
+          API: ${{ matrix.api }}
         run: bash .github/ui-checks/android.sh
 
       - name: Keep the pictures
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: android
+          name: android-${{ matrix.api }}
           path: artifacts/android
