@@ -166,3 +166,10 @@ Step 'Enter on Discard' { [Keyboard]::Press('Enter') } 2500
 $program.Refresh()
 Write-Host "Ended: $($program.HasExited), exit code $(if ($program.HasExited) { $program.ExitCode })"
 Get-Process nvda* -ErrorAction SilentlyContinue | Stop-Process
+
+# The pictures as text, for readers who only have the log.
+foreach ($file in Get-ChildItem $out -Filter *.png) {
+    Write-Host "PICTURE $($file.Name)"
+    $text = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file.FullName))
+    for ($i = 0; $i -lt $text.Length; $i += 4000) { Write-Host ('DATA ' + $text.Substring($i, [Math]::Min(4000, $text.Length - $i))) }
+}

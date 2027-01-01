@@ -4,12 +4,15 @@
 set -uo pipefail
 out=$PWD/artifacts/android; mkdir -p "$out"
 export PATH=$PATH:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin
+export ANDROID_AVD_HOME=$HOME/.android/avd; mkdir -p "$ANDROID_AVD_HOME"
 image="system-images;android-36;google_apis;x86_64"
 
 yes 2>/dev/null | sdkmanager --licenses > /dev/null
 sdkmanager "platform-tools" "emulator" "$image" > "$out/sdk.log" 2>&1 || tail -5 "$out/sdk.log"
-echo no | avdmanager create avd --force -n cells -k "$image" -d pixel_6 > /dev/null
-sed -i '/^hw.keyboard=/d' ~/.android/avd/cells.avd/config.ini; echo 'hw.keyboard=no' >> ~/.android/avd/cells.avd/config.ini
+echo no | avdmanager create avd --force -n cells -k "$image" -d pixel_6 2>&1 | tail -3
+config=$ANDROID_AVD_HOME/cells.avd/config.ini
+[ -f "$config" ] || { echo "No device. Found: $(find "$HOME" -name '*.avd' 2>/dev/null)"; tail -5 "$out/sdk.log"; exit 1; }
+sed -i '/^hw.keyboard=/d' "$config"; echo 'hw.keyboard=no' >> "$config"
 emulator -avd cells -no-window -no-audio -no-boot-anim -no-snapshot -camera-back none -camera-front none -gpu swiftshader_indirect -memory 4096 > "$out/emulator.log" 2>&1 &
 timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { tail -20 "$out/emulator.log"; exit 1; }
 for scale in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $scale 0; done
@@ -57,4 +60,11 @@ start; measure; shot 17-small
 tap 332 14; key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_ENTER; shot 18-small-sort
 echo "--- errors"; adb logcat -d | grep -E "AndroidRuntime|FATAL|mono-rt|DOTNET|Broiler" | tail -30
 adb emu kill > /dev/null 2>&1
+
+# The pictures as text, for readers who only have the log.
+sudo apt-get install -y -qq imagemagick > /dev/null 2>&1
+for file in "$out"/*.png; do
+  convert "$file" -resize 45% -colors 48 "png8:$file.small" && echo "PICTURE $(basename "$file")" && base64 -w 4000 "$file.small" | sed 's/^/DATA /'
+  rm -f "$file.small"
+done
 exit 0
