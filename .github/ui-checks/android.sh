@@ -1,0 +1,60 @@
+#!/bin/bash
+# Uses the package on an emulated phone and takes a picture after each step. Positions are in the units of the layout,
+# counted from the lower edge of the status bar.
+set -uo pipefail
+out=$PWD/artifacts/android; mkdir -p "$out"
+export PATH=$PATH:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin
+image="system-images;android-36;google_apis;x86_64"
+
+yes 2>/dev/null | sdkmanager --licenses > /dev/null
+sdkmanager "platform-tools" "emulator" "$image" > "$out/sdk.log" 2>&1 || tail -5 "$out/sdk.log"
+echo no | avdmanager create avd --force -n cells -k "$image" -d pixel_6 > /dev/null
+sed -i '/^hw.keyboard=/d' ~/.android/avd/cells.avd/config.ini; echo 'hw.keyboard=no' >> ~/.android/avd/cells.avd/config.ini
+emulator -avd cells -no-window -no-audio -no-boot-anim -no-snapshot -camera-back none -camera-front none -gpu swiftshader_indirect -memory 4096 > "$out/emulator.log" 2>&1 &
+timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { tail -20 "$out/emulator.log"; exit 1; }
+for scale in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $scale 0; done
+adb shell settings put secure show_ime_with_hard_keyboard 1
+adb shell locksettings set-disabled true > /dev/null 2>&1; adb shell wm dismiss-keyguard
+adb install -r src/Broiler.Cells.Android/bin/Release/net10.0-android36.0/org.broiler.cells-Signed.apk || find . -name "*.apk" | head
+
+info() { adb shell dumpsys window 2>/dev/null | tr -d '\r'; }
+measure() {
+  density=$(adb shell wm density | tr -d '\r' | tail -1 | grep -oE '[0-9]+$')
+  top=$(info | grep -oE 'type=statusBars frame=\[0,0\]\[[0-9]+,[0-9]+\]' | head -1 | sed -E 's/.*,([0-9]+)\]$/\1/')
+  left=0; echo "density $density, status bar ${top:-?}, $(adb shell wm size | tr -d '\r' | tr '\n' ' ')"
+}
+at() { awk "BEGIN { printf \"%d %d\", $left + $1 * $density / 160, ${top:-0} + $2 * $density / 160 }"; }
+tap() { adb shell input tap $(at $1 $2); sleep 1; }
+twice() { local p=$(at $1 $2); adb shell "input tap $p; input tap $p"; sleep 1.5; }
+key() { for k in "$@"; do adb shell input keyevent $k; done; sleep 1; }
+start() { adb shell monkey -p org.broiler.cells -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1; sleep 8; }
+shot() {
+  adb exec-out screencap -p > "$out/$1.png"
+  echo "$1: keyboard $(adb shell dumpsys input_method | tr -d '\r' | grep -oE 'mInputShown=[a-z]+' | head -1 | cut -d= -f2) $(info | grep -oE 'type=ime frame=\[[0-9,]+\]\[[0-9,]+\] visible=[a-z]+' | head -1), in front $(info | grep -oE 'mCurrentFocus=[^}]*' | head -1 | sed 's/.* //')"
+}
+
+start; measure; shot 01-start
+tap 296 272; shot 02-cell
+twice 296 272; shot 03-edit
+adb shell input text hello; sleep 1; shot 04-typed
+key KEYCODE_ENTER; shot 05-entered
+tap 332 14; shot 06-menu
+key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_ENTER; shot 07-validation
+key KEYCODE_BACK; shot 08-back
+key KEYCODE_BACK; shot 09-back
+key KEYCODE_BACK; shot 10-back
+key KEYCODE_BACK; shot 11-back
+adb shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_F; sleep 1.5; shot 12-find
+key KEYCODE_BACK KEYCODE_BACK
+twice 200 700; shot 13-low-cell
+adb shell input text low; sleep 1; shot 14-low-typed
+key KEYCODE_ENTER
+adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 4; shot 15-landscape
+adb shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_H; sleep 1.5; shot 16-landscape-replace
+adb shell settings put system user_rotation 0; sleep 2
+adb shell am force-stop org.broiler.cells; adb shell wm size 720x1280; adb shell wm density 320; sleep 3
+start; measure; shot 17-small
+tap 332 14; key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_ENTER; shot 18-small-sort
+echo "--- errors"; adb logcat -d | grep -E "AndroidRuntime|FATAL|mono-rt|DOTNET|Broiler" | tail -30
+adb emu kill > /dev/null 2>&1
+exit 0
