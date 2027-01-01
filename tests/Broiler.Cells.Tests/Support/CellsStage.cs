@@ -43,7 +43,6 @@ internal sealed class CellsStage : IDisposable
         _host = new CellsUiHost(() => Size, () => 1, () => { }, _ => { }, () => Clipboard, text => Clipboard = text);
         App = new CellsApp(_host, () => Exits++, sheet, compactMode, title => Title = title);
         Title = App.WindowTitle;
-        View.CellControl.Grid.Focus();
         Frame();
     }
 
@@ -161,7 +160,7 @@ internal sealed class CellsStage : IDisposable
 
     private void Dispatch(UiInputEvent input) => App.Dispatch(input);
 
-    private static int KeyCode(string name) => name switch
+    public static int KeyCode(string name) => name switch
     {
         "Backspace" => 0x08, "Tab" => 0x09, "Enter" => 0x0D, "Escape" => 0x1B, "Space" => 0x20, "PageUp" => 0x21, "PageDown" => 0x22,
         "End" => 0x23, "Home" => 0x24, "Left" => 0x25, "Up" => 0x26, "Right" => 0x27, "Down" => 0x28, "Delete" => 0x2E,

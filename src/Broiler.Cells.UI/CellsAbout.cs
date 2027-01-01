@@ -92,6 +92,8 @@ public static class CellsAbout
 
         _ = dialog.ShowModal(owner, placement);
 
+        // The first control is the link. Enter should close the window, and not open a website.
+        dialog.OkButton.Focus();
         return dialog;
     }
 

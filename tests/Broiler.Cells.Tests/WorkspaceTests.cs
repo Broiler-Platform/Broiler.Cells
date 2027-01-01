@@ -5,6 +5,7 @@ using Broiler.Graphics.Windowing;
 using Broiler.Input.Keyboard;
 using Broiler.UI;
 using Broiler.UI.Button.Standard;
+using Broiler.UI.ColorDialog.Standard;
 using Broiler.UI.Edit.Standard;
 using Xunit;
 
@@ -246,6 +247,65 @@ public sealed class WorkspaceTests
         Assert.Same(stage.FileDialog!.FileNameEdit, stage.Session.FocusedElement);
         stage.Press("Escape");
         Assert.True(stage.IsFocusOnSheet);
+    }
+
+    [Theory]
+    [InlineData("Help", "About", "OK")]
+    [InlineData("Format", "Cell Appearance...", "Text color…")]
+    public void EveryDialogCanBeUsedWithoutAClickIntoIt(string menu, string item, string first)
+    {
+        using var stage = new CellsStage();
+        stage.Choose("Enter", menu, item);
+        Assert.Equal(first, stage.Focus.Name);
+        stage.Press("Escape");
+        Assert.Null(stage.Session.ModalElement);
+        Assert.True(stage.IsFocusOnSheet);
+
+        stage.Press("F6"); // The same from a key or a button, where no menu is involved.
+        stage.Run(menu == "Help" ? "help.about" : "format.appearance");
+        Assert.Equal(first, stage.Focus.Name);
+        if (menu == "Format")
+        {
+            stage.Press("Enter");
+            var colors = Assert.IsType<StandardColorDialog>(stage.Session.ModalElement);
+            Assert.Contains(stage.Session.FocusedElement, CellsStage.Descendants(colors));
+            stage.Press("Escape");
+            Assert.Equal(first, stage.Focus.Name);
+        }
+
+        stage.Press("Escape");
+        Assert.Null(stage.Session.ModalElement);
+        Assert.True(stage.IsFocusOnSheet);
+    }
+
+    [Fact]
+    public void EnterClosesTheAboutDialog()
+    {
+        using var stage = new CellsStage();
+        var opened = new List<Uri>();
+        stage.View.OpenUrl = opened.Add;
+        stage.Run("help.about");
+        stage.Press("Enter");
+        Assert.Null(stage.Session.ModalElement);
+        Assert.Empty(opened);
+    }
+
+    [Fact]
+    public void TypingWorksFromTheStart()
+    {
+        using var stage = new CellsStage();
+        var cell = Assert.NotNull(stage.View.CellControl.SelectedCell);
+        stage.Type("first");
+        stage.Press("Enter");
+        Assert.Equal("first", stage.Sheet.GetEditText(cell.Row, cell.Column));
+    }
+
+    [Fact]
+    public void PrintingNamesWhatItDoes()
+    {
+        using var stage = new CellsStage();
+        stage.Press("Ctrl+P");
+        Assert.Equal("Export as PDF", stage.FileDialog!.Title);
     }
 
     [Fact]

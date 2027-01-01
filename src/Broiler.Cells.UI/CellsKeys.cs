@@ -95,6 +95,16 @@ internal static class CellsKeys
         return true;
     }
 
+    /// <summary>
+    /// Puts the focus on the first control of a dialog that did not choose one itself, so that the keyboard and a screen
+    /// reader have a place to begin.
+    /// </summary>
+    public static void FocusFirst(UiElement dialog)
+    {
+        if (dialog.Session is { } session && (session.FocusedElement == dialog || !dialog.ContainsFocus()))
+            new StandardFocusScope(session).MoveFocus(1, dialog);
+    }
+
     /// <summary>Whether the focus is on the element or on something in it.</summary>
     public static bool ContainsFocus(this UiElement element)
     {

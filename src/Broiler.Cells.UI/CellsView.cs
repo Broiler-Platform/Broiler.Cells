@@ -1082,8 +1082,8 @@ public partial class CellsView : UiElement
         var anchors = selection.Where(cell => !sheet.IsCoveredCell(cell.Row, cell.Column)).ToArray();
         var styles = anchors.Select(cell => sheet.GetContent(cell.Row, cell.Column))
             .Select(content => (content.Font.Foreground, content.Shading, content.Borders)).Distinct().Take(2).Count();
-        CellAppearanceDialog.Show(owner, GetViewport(),
-            styles > 1 ? "Selection contains mixed formats." : $"Selected cells: {anchors.Length}", InitialColor, Apply);
+        KeepDialogFocus(CellAppearanceDialog.Show(owner, GetViewport(),
+            styles > 1 ? "Selection contains mixed formats." : $"Selected cells: {anchors.Length}", InitialColor, Apply));
 
         BColor InitialColor(string action)
         {
@@ -1209,8 +1209,13 @@ public partial class CellsView : UiElement
         return new BRect(Math.Max(20, (size.Width - 680) / 2), Math.Max(20, (size.Height - 520) / 2), 680, 520);
     }
 
-    public StandardAboutDialog? ShowAbout() =>
-        TryGetDialogOwner(out var owner) ? CellsAbout.Show(owner, GetViewport(), typeof(CellsView).Assembly, OpenUrl) : null;
+    public StandardAboutDialog? ShowAbout()
+    {
+        var dialog = TryGetDialogOwner(out var owner) ? CellsAbout.Show(owner, GetViewport(), typeof(CellsView).Assembly, OpenUrl) : null;
+        if (dialog is not null)
+            KeepDialogFocus(dialog);
+        return dialog;
+    }
 
     public Task ShowAboutDialogAsync()
     {

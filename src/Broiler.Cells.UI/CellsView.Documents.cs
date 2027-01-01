@@ -491,8 +491,8 @@ public partial class CellsView
         var exported = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var dialog = new StandardFileDialog
         {
+            Mode = UiFileDialogMode.Save, // This also sets a title.
             Title = "Export as PDF",
-            Mode = UiFileDialogMode.Save,
             DefaultExtension = ".pdf",
             FileName = Path.ChangeExtension(Path.GetFileName(_file.Path) ?? "Spreadsheet", ".pdf"),
         };
@@ -530,9 +530,13 @@ public partial class CellsView
         KeepDialogFocus(CellsPrompt.Ask(owner, GetViewport(), title, question, commands, preferLast));
     }
 
-    /// <summary>A menu gives the focus back after its command ran, which would take it away from the dialog.</summary>
+    /// <summary>
+    /// Puts the focus into the dialog and keeps it there. A menu gives the focus back after its command ran, which would
+    /// take it away from the dialog.
+    /// </summary>
     private void KeepDialogFocus(UiDialog dialog)
     {
+        CellsKeys.FocusFirst(dialog);
         if (IsRunningFromMenu && dialog.Session == Session)
             _dialogFocus = dialog.Session?.FocusedElement;
     }

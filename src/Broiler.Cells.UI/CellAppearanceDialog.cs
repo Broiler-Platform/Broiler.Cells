@@ -93,10 +93,11 @@ internal sealed class CellAppearanceDialog : UiElement
                 placement = StandardDialogPlacement.Center(viewport, preferred);
             }
             _ = chooser.ShowColorModal(chooserOwner, placement);
+            CellsKeys.FocusFirst(chooser);
         }
     }
 
-    public static void Show(UiWindow owner, BSize viewport, string description,
+    public static StandardDialog Show(UiWindow owner, BSize viewport, string description,
         Func<string, BColor> initialColor, Action<string, BColor, double, TableBorderStyle> apply)
     {
         var dialog = new StandardDialog
@@ -107,6 +108,7 @@ internal sealed class CellAppearanceDialog : UiElement
         };
         dialog.AddChild(new CellAppearanceDialog(owner, viewport, description, initialColor, apply, dialog));
         _ = dialog.ShowModal(owner, StandardDialogPlacement.Center(viewport, dialog.PreferredSize));
+        return dialog;
     }
 
     private static StandardButton Button(string text, Action action)

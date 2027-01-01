@@ -156,7 +156,7 @@ public sealed class ToolbarAndEditLineTests
         var view = new CellsView(sheet);
 
         Assert.Equal("Spreadsheet toolbar", view.Toolbar.ToolTipText);
-        Assert.Equal("Spreadsheet grid", view.CellControl.ToolTipText);
+        Assert.True(string.IsNullOrEmpty(view.CellControl.ToolTipText)); // It would cover cells and worksheet tabs.
         Assert.Equal("Cell formula line", view.CellEditLine.ToolTipText);
 
         var save = System.Linq.Enumerable.FirstOrDefault(System.Linq.Enumerable.OfType<StandardButton>(view.Toolbar.Children), b => b.Text == "Save");

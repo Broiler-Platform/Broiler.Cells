@@ -87,7 +87,11 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
 
         StandardThemeController.Apply(_session, CellsView.Theme);
         _view.CellControl.SelectCell(new CellPosition(1, 1));
+        _view.CellControl.Grid.Focus();
     }
+
+    /// <summary>What the window shows, for tests.</summary>
+    internal CellsView View => _view;
 
     private void SetTicking(bool ticking)
     {
@@ -190,7 +194,9 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
 
     protected override void OnCreated()
     {
-        _closeGuard = new CellsWindowCloseGuard(NativeHandle, RequestClose);
+        // The message can arrive while Windows still handles a click on the title bar. A question that opens in the middle
+        // of that is not drawn until the next input, so it waits until the click is over.
+        _closeGuard = new CellsWindowCloseGuard(NativeHandle, () => PostToUiThread(RequestClose));
         _clipboard = new WindowsClipboard(NativeHandle);
         _inputBridge = new WindowsInputBridge(NativeHandle, RenderNativeHandle, _session,
             scaleProvider: () => DpiScale, invalidateAction: Invalidate);

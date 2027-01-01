@@ -90,6 +90,9 @@ public sealed class CellsApp : IDisposable
         _tooltip.Deactivate();
 
         StandardThemeController.Apply(_session, CellsView.Theme);
+
+        // Typing works from the start, without a click first.
+        _view.CellControl.Grid.Focus();
     }
 
     public UiSession Session => _session;

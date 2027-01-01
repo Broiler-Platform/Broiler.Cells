@@ -36,7 +36,6 @@ public sealed class CellControl : UiElement, IStandardThemedControl
         ArgumentNullException.ThrowIfNull(sheet);
         _areHeadersVisible = areHeadersVisible;
         AccessibleName = "Sheet control";
-        ToolTipText = "Spreadsheet grid";
         _grid = new CellGrid(sheet, isEditingEnabled) { AreHeadersVisible = areHeadersVisible };
         _grid.SelectedCellChanged += (_, pos) => SelectedCellChanged?.Invoke(this, pos);
         _grid.CellCommitted += (_, args) => CellCommitted?.Invoke(this, args);

@@ -10,7 +10,9 @@ using Broiler.Graphics.RenderList;
 using Broiler.Graphics.Resources;
 using Broiler.Graphics.Windowing;
 using Broiler.Graphics.Windows;
+using Broiler.Hosting.Windows.Accessibility;
 using Broiler.Input.Keyboard;
+using Broiler.Native.Windows;
 using Broiler.UI;
 using Broiler.UI.Standard;
 
@@ -39,7 +41,9 @@ internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindow
 {
     private readonly CellsUiHost _host;
     private readonly Func<BWindow, UiHostWindowRequest, IUiHostWindow> _createDialogWindow;
+    private readonly BWindow? _blocked;
     private UiSession? _session;
+    private WindowsAutomationBridge? _automation;
 
 #pragma warning disable CS0618
     private readonly StandardLegacyGraphicsInputAdapter _legacyInput = new("broiler-cells-dialog");
@@ -72,6 +76,7 @@ internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindow
         })
     {
         _createDialogWindow = createDialogWindow;
+        _blocked = request.IsModal ? owner : null;
         _host = new CellsUiHost(
             () => ClientSize,
             () => DpiScale,
@@ -103,15 +108,49 @@ internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindow
     public void Bind(UiSession session)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
+
+        // For a screen reader, this window is as separate as it is for Windows. Without a bridge of its own, its title is
+        // all there is to read.
+        _automation = new WindowsAutomationBridge(RenderNativeHandle, session, session.Roots[0], () => DpiScale);
         InvalidateIfAlive();
     }
+
+    /// <summary>
+    /// Disables the window that a modal dialog blocks. Windows then leads clicks, Alt+Tab and the taskbar to the dialog.
+    /// Otherwise the blocked window would take the keyboard and do nothing with it.
+    /// </summary>
+    protected override void OnCreated()
+    {
+        base.OnCreated();
+        BlockOwner(true);
+    }
+
+    /// <summary>
+    /// Enables the owner while the dialog still exists. Without an enabled window to go back to, Windows would activate
+    /// another program.
+    /// </summary>
+    protected override void CloseCore()
+    {
+        BlockOwner(false);
+        base.CloseCore();
+    }
+
+    private void BlockOwner(bool isBlocked)
+    {
+        if (_blocked is { IsDisposed: false, NativeHandle: not 0 } owner)
+            _ = EnableWindow(owner.NativeHandle, !isBlocked);
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnableWindow(nint window, [MarshalAs(UnmanagedType.Bool)] bool enable);
 
     public void Activate()
     {
         if (IsDisposed || NativeHandle == IntPtr.Zero)
             return;
 
-        Broiler.Native.Windows.WindowNative.SetForegroundWindow(NativeHandle);
+        WindowNative.SetForegroundWindow(NativeHandle);
         InvalidateIfAlive();
     }
 
@@ -158,6 +197,17 @@ internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindow
 
     protected override void OnResized(BSize clientSize, double dpiScale) => InvalidateIfAlive();
 
+    /// <summary>
+    /// Windows gives the focus to the window itself, but only the surface inside it takes keys. Without this, the keyboard
+    /// would do nothing in a dialog until someone clicks into it.
+    /// </summary>
+    protected override void OnNativeWindowMessage(nint hwnd, uint message, nint wParam, nint lParam)
+    {
+        base.OnNativeWindowMessage(hwnd, message, wParam, lParam);
+        if (hwnd == NativeHandle && message == WindowNative.WmSetFocus && RenderNativeHandle != 0)
+            _ = WindowNative.SetFocus(RenderNativeHandle);
+    }
+
     protected override void OnPointerDown(BPointerEventArgs e) => Dispatch(_legacyInput.FromPointerButton(e));
 
     protected override void OnPointerMove(BPointerEventArgs e) => Dispatch(_legacyInput.FromPointerMove(e));
@@ -174,6 +224,9 @@ internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindow
 
     protected override void Dispose(bool disposing)
     {
+        if (disposing)
+            _automation?.Dispose();
+
         // Destroy the native window when the framework disposes this host window.
         if (disposing && !IsDisposed)
             Close();
