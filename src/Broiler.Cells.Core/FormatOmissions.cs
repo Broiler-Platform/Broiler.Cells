@@ -149,9 +149,9 @@ public static class FormatOmissions
             AddLayout("transparency of colors");
 
         int lastRow = filled.Select(c => c.Position.Row).DefaultIfEmpty(-1).Max(), lastColumn = filled.Select(c => c.Position.Column).DefaultIfEmpty(-1).Max();
-        if (Enumerable.Range(lastRow + 1, sheet.RowCount - lastRow - 1).Any(r => sheet.IsRowHidden(r) || sheet.GetRowHeight(r) is not null)
+        if (Enumerable.Range(lastRow + 1, sheet.RowCount - lastRow - 1).Any(r => sheet.IsRowHidden(r) || sheet.GetRowOutlineLevel(r) > 0 || sheet.GetRowHeight(r) is not null)
             || Enumerable.Range(lastColumn + 1, sheet.ColumnCount - lastColumn - 1).Any(c => sheet.GetColumnWidth(c) is not null))
-            AddLayout("sizes and hidden rows after the last entry");
+            AddLayout("sizes, hidden rows and row groups after the last entry");
         if (sheet.AutoFilter?.Columns?.Any(c => !c.IncludeBlanks) == true)
             AddLayout("whether the filter shows blank cells");
 

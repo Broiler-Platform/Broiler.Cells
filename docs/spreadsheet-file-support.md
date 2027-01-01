@@ -66,7 +66,8 @@ the worksheets and content that would be left out:
   before saving custom validations and those with "greater than or equal to" or "less
   than or equal to", because their conditions would change. The message after saving
   mentions smaller losses: font and alignment of empty cells, transparency of colors,
-  sizes and hidden rows after the last entry, and whether a filter shows blank cells.
+  sizes, hidden rows and row groups after the last entry, and whether a filter shows
+  blank cells.
 - **XLS** is only written when it can hold the whole workbook. It has no notes, links,
   merged cells, panes, filters, validations or conditional formats, and only simple
   formulas and the colors of its palette.

@@ -247,6 +247,10 @@ public sealed class FileRoundTripTests
         all["collapsed rows"] = s => { s.GroupRows(0, 1); s.SetRowGroupCollapsed(0, 1, collapsed: true); };
         all["column groups"] = s => s.GroupColumns(0, 1);
         all["collapsed columns"] = s => { s.GroupColumns(0, 1); s.SetColumnGroupCollapsed(0, 1, collapsed: true); };
+        all["row group after the last entry"] = s => s.GroupRows(8, 9);
+        all["column group after the last entry"] = s => s.GroupColumns(8, 9);
+        all["collapsed rows after the last entry"] = s => { s.GroupRows(8, 9); s.SetRowGroupCollapsed(8, 9, collapsed: true); };
+        all["merged cells after the last entry"] = s => s.MergeCells(7, 2, 8, 4, center: false);
         all["no gridlines"] = s => s.ShowGridlines = false;
         all["frozen"] = s => s.FreezePanes(1, 2);
         all["split"] = s => s.SetSplit(2, 1);
