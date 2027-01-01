@@ -88,6 +88,23 @@ public sealed class NativeWindowTests
         Assert.False(NativeStage.IsWindow(stage.Main));
     });
 
+    /// <summary>
+    /// Drawing begins with the work that is waiting, and the answer to the question is such work. A window that goes away
+    /// while it is being drawn would end the program with an error.
+    /// </summary>
+    [Fact(Skip = Reason, SkipUnless = nameof(IsWindows))]
+    public Task TheWindowOutlivesItsOwnDrawing() => NativeStage.Run(stage =>
+    {
+        stage.Type("draft");
+        stage.Command(stage.Main, NativeStage.CloseCommand);
+        stage.Press("Tab");
+        stage.PressAndDraw("Enter");
+        Assert.Empty(stage.Dialogs);
+        Assert.True(NativeStage.IsWindow(stage.Main));
+        stage.Settle();
+        Assert.True(stage.HasEnded);
+    });
+
     [Fact(Skip = Reason, SkipUnless = nameof(IsWindows))]
     public Task WithoutChangesNothingIsAsked() => NativeStage.Run(stage =>
     {

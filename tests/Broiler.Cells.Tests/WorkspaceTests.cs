@@ -6,6 +6,7 @@ using Broiler.Input.Keyboard;
 using Broiler.UI;
 using Broiler.UI.Button.Standard;
 using Broiler.UI.ColorDialog.Standard;
+using Broiler.UI.ComboBox.Standard;
 using Broiler.UI.Edit.Standard;
 using Xunit;
 
@@ -395,12 +396,7 @@ public sealed class WorkspaceTests
     public void ASelectionChangeIsAnnounced()
     {
         using var stage = new CellsStage();
-        List<string> heard = [];
-        stage.Session.SemanticChanged += (_, e) =>
-        {
-            if (e.Change == UiSemanticChangeKind.StatusAnnounced)
-                heard.Add(e.Message!);
-        };
+        var heard = Listen(stage);
         stage.Press("Down");
         Assert.Contains("A2 Paper", heard);
         stage.Press("Shift+Right");
@@ -414,6 +410,51 @@ public sealed class WorkspaceTests
         stage.Run("data.validation");
         stage.Press("Enter");
         Assert.Contains(heard, h => h.Contains("Enter the allowed items", StringComparison.Ordinal));
+    }
+
+    /// <summary>Collects what a screen reader would say on its own.</summary>
+    private static List<string> Listen(CellsStage stage)
+    {
+        List<string> heard = [];
+        stage.Session.SemanticChanged += (_, e) =>
+        {
+            if (e.Change == UiSemanticChangeKind.StatusAnnounced)
+                heard.Add(e.Message!);
+        };
+        return heard;
+    }
+
+    [Fact]
+    public void AnOpenMenuSaysWhatIsHighlighted()
+    {
+        using var stage = new CellsStage();
+        var heard = Listen(stage);
+        string[] After(params string[] keys)
+        {
+            heard.Clear();
+            stage.Press(keys);
+            return [.. heard];
+        }
+
+        Assert.Equal(["File menu"], After("F6", "F6"));
+        Assert.Equal(["New, Ctrl+N"], After("Enter", "Down"));
+        Assert.Equal(["Open, Ctrl+O"], After("Down"));
+        Assert.Equal(["Edit menu"], After("Right"));
+        Assert.Equal(["Cut, Ctrl+X"], After("Down")); // Undo and Redo come first, but there is nothing to undo.
+        Assert.Equal(["Insert menu", "View menu", "Format menu", "Data menu"], After("Right", "Right", "Right", "Right"));
+        Assert.Equal("Group & Outline, submenu", After("Up")[^1]);
+        Assert.NotEqual("Group & Outline, submenu", Assert.Single(After("Enter")));
+    }
+
+    [Fact]
+    public void AnOpenListSaysWhatIsHighlighted()
+    {
+        using var stage = new CellsStage();
+        stage.TabFromAreaTo("Cell entry mode");
+        string[] modes = [.. Assert.IsType<StandardComboBox>(stage.Session.FocusedElement).Items.Select(i => i.Text)];
+        var heard = Listen(stage);
+        stage.Press("Down", "Down", "Down", "Up");
+        Assert.Equal([modes[0], modes[1], modes[2], modes[1]], heard);
     }
 
     [Theory]

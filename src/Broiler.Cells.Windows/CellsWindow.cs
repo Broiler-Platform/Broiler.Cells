@@ -81,8 +81,9 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
         _view.OwnerWindow = _rootWindow;
         _view.ViewportProvider = () => ClientSize;
 
-        // The close button and Alt+F4 arrive here too, through the close guard, after unsaved work was dealt with.
-        _view.ExitRequested += (_, _) => Close();
+        // The close button and Alt+F4 arrive here too, through the close guard, after unsaved work was dealt with. An answer
+        // can run while the window is drawn, so the window goes away afterwards and not in the middle of that.
+        _view.ExitRequested += (_, _) => PostToUiThread(Close);
         _view.TitleChanged += (_, newTitle) => SetTitle(newTitle);
 
         _session.AddRoot(_rootWindow);

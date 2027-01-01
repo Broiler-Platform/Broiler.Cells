@@ -214,6 +214,8 @@ public partial class CellsView
 
     private bool IsRunningFromMenu => _menu.IsOpen || _worksheetMenu.IsOpen;
 
+    private readonly HighlightSpeech _highlightSpeech = new();
+
     private void OnInputDispatched(object? sender, UiInputEvent input)
     {
         ObserveRename(input);
@@ -282,13 +284,19 @@ public partial class CellsView
     {
         base.OnAttached();
         if (Session is { } session)
+        {
             session.InputDispatched += OnInputDispatched;
+            session.InputDispatched += _highlightSpeech.OnInputDispatched;
+        }
     }
 
     protected override void OnDetached()
     {
         if (Session is { } session)
+        {
             session.InputDispatched -= OnInputDispatched;
+            session.InputDispatched -= _highlightSpeech.OnInputDispatched;
+        }
         base.OnDetached();
     }
 

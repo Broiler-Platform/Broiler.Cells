@@ -541,7 +541,9 @@ public partial class CellsView
     private void KeepDialogFocus(UiDialog dialog)
     {
         CellsKeys.FocusFirst(dialog);
-        if (IsRunningFromMenu && dialog.Session == Session)
+        if (dialog.Session != Session)
+            dialog.Session?.InputDispatched += new HighlightSpeech().OnInputDispatched; // A window of its own.
+        else if (IsRunningFromMenu)
             _dialogFocus = dialog.Session?.FocusedElement;
     }
 

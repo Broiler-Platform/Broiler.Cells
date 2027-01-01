@@ -146,6 +146,13 @@ internal sealed class NativeStage : IDisposable
         }
     }
 
+    /// <summary>Presses a key and draws the main window at once, before any message that is waiting.</summary>
+    public void PressAndDraw(string key)
+    {
+        SendMessage(GetFocus(), KeyDown, CellsStage.KeyCode(key), 1);
+        RedrawWindow(Main, 0, 0, 0x181); // Everything in it is invalid and has to be drawn now.
+    }
+
     /// <summary>Sends what a button in the title bar, the window menu or the taskbar sends.</summary>
     public void Command(nint window, int command)
     {
@@ -220,6 +227,7 @@ internal sealed class NativeStage : IDisposable
     [DllImport("user32", EntryPoint = "MapVirtualKeyW")] private static extern uint MapVirtualKey(uint key, uint kind);
     [DllImport("user32", EntryPoint = "VkKeyScanW")] private static extern short VkKeyScan(char character);
     [DllImport("user32")] private static extern nint GetFocus();
+    [DllImport("user32")] private static extern bool RedrawWindow(nint window, nint area, nint region, uint flags);
     [DllImport("user32")] private static extern nint GetAncestor(nint window, uint which);
     [DllImport("user32")] private static extern bool EnumThreadWindows(uint thread, WindowCallback callback, nint state);
     [DllImport("user32")] private static extern bool IsWindowVisible(nint window);
