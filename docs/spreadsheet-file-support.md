@@ -15,10 +15,12 @@ workbooks as backups when converting between formats.
 - Worksheet tabs select a separate editing grid for each worksheet. Pending edits
   are committed before switching; each sheet retains its selected cell. Previous/next
   controls page through tabs when the window is narrow or the workbook has many sheets.
-- Use **+** to add a sheet, the name field and **Rename** to rename it, and **Remove**
-  followed by **Confirm remove** to delete it. Switching sheets cancels removal.
-  The last worksheet cannot be removed. Names must be unique ignoring case, contain
-  1–31 characters and avoid Excel's forbidden characters. Removal has no undo.
+- Use **+** to add a sheet. Double-click its tab, press F2 on it or choose **Rename** to
+  change its name in place. **Remove** followed by **Confirm remove** deletes it, and
+  switching sheets cancels that. In narrow windows both are in the **⋯** menu. Undo
+  brings a removed worksheet back with its content, place and selection. The last
+  worksheet cannot be removed. Names must be unique ignoring case, contain 1–31
+  characters and avoid Excel's forbidden characters.
 - XLS, XLSX, and ODS export writes every worksheet's edits, names and structural changes, within
   Documents' supported subset. CSV exports only the currently selected worksheet.
   Newly opened workbooks select their first sheet; active-sheet persistence and
@@ -39,20 +41,53 @@ workbooks as backups when converting between formats.
 - Desktop Save on an imported workbook opens Save As. Choosing the original import
   path is refused; choose a different filename. Subsequent saves to that copy work.
   This protects originals from basic-codec or unsupported-feature losses.
+- Save As asks before it replaces a different file that already exists.
+
+## Saving, exporting and leaving
+
+A save has one of four outcomes:
+
+| Outcome | What happened | Path, title and unsaved mark |
+|---|---|---|
+| Saved | The file holds everything in the workbook | Updated after the file was written |
+| Exported | The file holds a part, such as one worksheet or a PDF | Unchanged |
+| Canceled | Nothing was written | Unchanged |
+| Failed | Nothing usable was written, and an existing file is as before | Unchanged. The reason stays on screen until it is closed |
+
+Before writing, Cells compares the workbook with what the format can hold and names
+the worksheets and content that would be left out:
+
+- **CSV and TSV** hold the text of the active worksheet. With more worksheets, formulas,
+  number formats, styles, notes, links, merged cells or rules, Cells offers to save the
+  workbook as XLSX, to export the worksheet, or to cancel. A new workbook with such
+  content is proposed as XLSX from the start.
+- **ODS** holds everything except the conditions of custom and time validations. Sizes
+  of rows and columns after the last used cell are not kept either, which the message
+  after saving mentions.
+- **XLS** is only written when it can hold the whole workbook.
+- **XLSX** holds everything that Cells can create. Border widths become the nearest
+  preset.
+- **HTML, Markdown and PDF** are always exports.
+
+New, Open, Close, Exit and the window's close button ask about unsaved changes. Text
+that is still being typed is entered first. An export, a canceled dialog or a failed
+write keeps the workbook open. Opening replaces the workbook only after the other file
+was read completely.
 
 ## Important limitations
 
-Supported same-worksheet formulas are **calculated and recalculated** using the
-Documents evaluator. Imported cached answers are replaced, and unsupported formulas
-show explicit errors. Cross-sheet references and the complete Excel/ODF function
-sets are not supported. Formula strings remain available for editing/export.
+Supported formulas are **calculated and recalculated** using the Documents evaluator,
+including references to other worksheets. Imported cached answers are replaced, and
+unsupported formulas show explicit errors. The complete Excel/ODF function sets are not
+supported. Formula strings remain available for editing/export.
 Renaming/removing a worksheet does not rewrite references. Auto/Text entry keeps
 formula-like text literal; explicit Formula mode evaluates the supported subset.
 Cross-format conversion is limited to Documents' common model.
 
 There is no package-level lossless passthrough: charts, drawings, embedded objects,
-macros, pivot tables, external links, conditional formatting, validations, print
-settings and other XML parts outside the model can be dropped. Retaining an untouched
+macros, pivot tables, external links, print settings and other XML parts outside the
+model can be dropped. Conditional formatting and validations are kept as far as Cells
+can show them. Retaining an untouched
 worksheet means retaining its **supported model data**, not every original package part.
 CSV intentionally exports only the visible worksheet's formatted strings and does not retain
 workbook metadata. Numbers entered in Auto/Number mode are exported as numeric values; Text mode preserves literal strings.
@@ -72,9 +107,9 @@ serialize all grids rather than projecting every edit into the first worksheet.
 
 ## Completed P1: typed editing and number formatting
 
-The **Type** button cycles through Auto, Text, Number, Boolean, Date, Error and
-Formula. Enter content in the edit line and choose **Apply value** to explicitly
-convert the selected cell. Ordinary in-cell/edit-line commits also use the selected
+The list next to the formula bar offers Auto, Formula, Text, Number, Date, Boolean and
+Error and shows the active mode. Enter content in the edit line and choose **Apply
+value** to explicitly convert the selected cell. Ordinary in-cell/edit-line commits also use the selected
 entry mode. Changing mode alone does not reinterpret an untouched cell. Invalid
 explicit values leave the old cell intact and report an error; correct or cancel
 the entry before switching sheets/exporting.
@@ -88,7 +123,8 @@ the entry before switching sheets/exporting.
   date serial. Error accepts the supported Documents error tokens.
 - Formula requires `=` and an expression. It stores the expression and calculates the supported subset; unsupported expressions show errors.
 - The grid renders formatted text; editors show raw values or formula source.
-  Number-format changes preserve raw values. Enter a format and use **Apply format**:
+  Number-format changes preserve raw values. Choose a preset in the list, which shows
+  the format of the active cell, or enter a code and use **Apply format**:
   examples include `General`, `0`, `0.00`, `#,##0.00`, `0.0%`, `$#,##0.00`,
   `yyyy-mm-dd`, `yyyy-mm-dd hh:mm:ss`, and `@`.
 - XLSX export writes number-format style records. The ODS adapter writes basic
@@ -110,14 +146,14 @@ the entry before switching sheets/exporting.
 |---|---|---|
 | Done | Worksheet tabs and selection | Switch/edit/add/remove/rename sheets with independent grids; see above. |
 | Done | Typed editing and number formatting | Basic typed entry and formatting; interoperability limits are documented above. |
-| Done (basic) | Formula integration | Documents evaluator, dependency ordering, cache refresh and error reporting for same-worksheet formulas. |
+| Done (basic) | Formula integration | Documents evaluator, dependency ordering, cache refresh and error reporting. |
 | P1 | Workbook-aware browser recovery | Versioned typed workbook snapshots with tests for formulas, additional sheets and restore compatibility. |
-| P1 | Import/export diagnostics UI | Review all diagnostics in a dialog, report write warnings, and make feature-loss decisions before export. |
-| P1 follow-up | Workbook formulas | Add cross-sheet references, rename/removal semantics and broader spreadsheet conformance. |
+| Done (export) | Import/export diagnostics UI | Losses are named and decided before an export; see above. A dialog for all import diagnostics is open. |
+| P1 follow-up | Workbook formulas | Rewrite references on rename, report cycles across worksheets and broaden spreadsheet conformance. |
 | Implemented | Cell appearance | Configurable text color, fill and cell borders. XLSX and ODS round trips are covered by automated tests. See [implementation plan](#cell-appearance-implementation-plan). |
 | P2 | Larger/sparse sheets | Replace the dense 100×100 model and bound resource use while retaining worksheet positions. |
 | P2 | Fidelity extensions | Expand Documents support or preserve unsupported package parts where safe; add Excel/LibreOffice interoperability fixtures. |
-| P2 | Rich spreadsheet operations | Selections, range clipboard, structural row/column editing, undo/redo, named ranges, filtering and sorting. |
+| P2 | Rich spreadsheet operations | Structural row/column editing and named ranges. Selections, range clipboard, undo/redo, filtering and sorting are done. |
 
 ## Cell appearance implementation plan
 
@@ -174,7 +210,8 @@ part of the separate workbook-aware recovery milestone.
 Automated tests cover both codecs: typed/formula/extra-sheet retention, multi-sheet edits and structural round trips, tab selection, edit commits, confirmed removal, naming validation, sparse
 coordinates, literal formula-like text, Unicode and multiline text, oversized-sheet
 rejection, protection of desktop originals, and failed exports leaving files intact.
-Windows and WebAssembly builds are checked. Browser pickers/downloads and visual
-spreadsheet fidelity still need manual end-to-end verification.
+Windows and WebAssembly builds are checked. Visual spreadsheet fidelity in other programs
+still needs manual verification. The [UI/UX record](ui-ux-record.md) lists the checks of
+saving and leaving.
 
 See [Formula integration](formula-integration.md) for the evaluator assessment, supported functions, calculation limits and remaining work.
