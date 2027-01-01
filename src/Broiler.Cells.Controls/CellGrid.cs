@@ -1020,7 +1020,7 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         // Read what is there before writing anything, so that formulas are calculated once and not once per cell.
         var targets = cells
             .Where(c => c.Position.Row >= 0 && c.Position.Row < Sheet.RowCount && c.Position.Column >= 0 && c.Position.Column < Sheet.ColumnCount
-                && Sheet.GetEditText(c.Position.Row, c.Position.Column) != c.Text)
+                && Sheet.GetEditText(c.Position.Row, c.Position.Column) != c.Text && !Sheet.IsCoveredCell(c.Position.Row, c.Position.Column))
             .Select(c => (c.Position, c.Text, OldValue: Sheet[c.Position])).ToArray();
         var written = new List<(CellPosition Position, string OldValue)>(targets.Length);
         Change(label, () =>

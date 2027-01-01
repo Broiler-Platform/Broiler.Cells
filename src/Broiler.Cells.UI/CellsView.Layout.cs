@@ -78,6 +78,9 @@ public partial class CellsView
         Place(_cellControl, new BRect(left + 8, y, Math.Max(0, width - 16), Math.Max(0, sheetBarTop - y - 4)));
         ArrangeFooter(new BRect(left, footerTop, width, FooterHeight));
         ArrangePanels(new BRect(left, panelTop, width, Math.Max(0, finalRect.Bottom - panelTop)), y, footerTop);
+
+        // Only now it is known what fits into the window.
+        KeepFocusVisible();
     }
 
     private static void Place(UiElement element, BRect bounds)
@@ -345,7 +348,7 @@ public partial class CellsView
     {
         if (!IsRenamingWorksheet)
             return false;
-        EndRename(returnFocus: true);
+        EndRename();
         return true;
     }
 
@@ -390,7 +393,8 @@ public partial class CellsView
         if (Session is null)
             return;
 
-        // The control to start with comes first in each area.
+        // The control to start with comes first in each area. Which buttons fit may have changed with the window.
+        UpdateToolbarStop();
         List<UiElement?[]> areas =
         [
             [_menu],

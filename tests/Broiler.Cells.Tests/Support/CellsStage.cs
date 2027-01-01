@@ -327,6 +327,7 @@ internal sealed class CellsStage : IDisposable
     public IReadOnlyList<string> FindUnpainted(IEnumerable<UiElement> controls)
     {
         List<string> unpainted = [];
+        var focused = Session.FocusedElement; // it does not stay on a control that is hidden
         using var shown = Render();
 
         // Hiding a button can move the one next to it, so all places are noted before the first one is hidden.
@@ -347,6 +348,7 @@ internal sealed class CellsStage : IDisposable
         }
 
         Frame();
+        focused?.Focus();
         return unpainted;
     }
 

@@ -10,7 +10,7 @@ namespace Broiler.Cells.Tests;
 public sealed class WorkbookHistoryTests
 {
     /// <summary>Everything a worksheet shows and saves, as text, so that two states can be compared completely.</summary>
-    private static string Describe(WorkbookModel workbook)
+    internal static string Describe(WorkbookModel workbook)
     {
         var text = new System.Text.StringBuilder();
         foreach (var worksheet in workbook.Sheets)

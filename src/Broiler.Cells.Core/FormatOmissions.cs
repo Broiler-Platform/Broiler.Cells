@@ -126,7 +126,8 @@ public static class FormatOmissions
 
     private static void AddOdsOmissions(List<FormatOmission> omissions, string name, SheetModel sheet)
     {
-        var cells = sheet.PopulatedPositions.Select(p => (Position: p, Content: sheet.GetContent(p.Row, p.Column))).ToArray();
+        var cells = sheet.PopulatedPositions.Where(p => !sheet.IsCoveredCell(p.Row, p.Column))
+            .Select(p => (Position: p, Content: sheet.GetContent(p.Row, p.Column))).ToArray();
         int refused = cells.Count(c => c.Content.NumberFormat is { } format && !SheetDocumentSerializer.IsOdsNumberFormat(format));
         if (refused > 0)
             omissions.Add(new FormatOmission(name, Count(refused, "number format") + " that ODS files do not have", StopsExport: true));
@@ -138,17 +139,23 @@ public static class FormatOmissions
         if (changed > 0)
             omissions.Add(new FormatOmission(name, Count(changed, "data validation rule") + (changed == 1 ? " (its condition would change)" : " (their conditions would change)")));
 
-        var (empty, filled) = (cells.Where(c => sheet[c.Position].Length == 0), cells.Where(c => sheet[c.Position].Length > 0));
-        int links = empty.Count(c => c.Content.Hyperlink is not null);
+        // A cell with nothing to see in it only keeps its properties when something follows in the same row.
+        bool IsWritten((CellPosition Position, CellContent Content) cell) => !string.IsNullOrWhiteSpace(sheet[cell.Position])
+            || cell.Content.Shading.A > 0 || cell.Content.Borders.IsVisible || cell.Content.Note is not null
+            || sheet.IsMergedRoot(cell.Position.Row, cell.Position.Column);
+        var written = cells.Where(IsWritten).ToArray();
+        var lastInRow = written.GroupBy(c => c.Position.Row).ToDictionary(g => g.Key, g => g.Max(c => c.Position.Column));
+        var empty = cells.Where(c => c.Position.Column > lastInRow.GetValueOrDefault(c.Position.Row, -1)).ToArray();
+        int links = cells.Count(c => !IsWritten(c) && c.Content.Hyperlink is not null);
         if (links > 0)
             omissions.Add(new FormatOmission(name, Count(links, "link") + " without text"));
         var usualFace = FindUsualFace(sheet);
-        if (empty.Any(c => c.Content.Hyperlink is null && IsTextStyled(c.Content, usualFace)))
-            AddLayout("font and alignment of empty cells");
+        if (empty.Any(c => c.Content.Hyperlink is null && (IsTextStyled(c.Content, usualFace) || c.Content.WrapText || c.Content.NumberFormat is not (null or "General"))))
+            AddLayout("font, alignment and number format of empty cells");
         if (cells.Any(c => IsTransparent(c.Content.Shading) || (c.Content.Font.Foreground is { } color && IsTransparent(color))))
             AddLayout("transparency of colors");
 
-        int lastRow = filled.Select(c => c.Position.Row).DefaultIfEmpty(-1).Max(), lastColumn = filled.Select(c => c.Position.Column).DefaultIfEmpty(-1).Max();
+        int lastRow = written.Select(c => c.Position.Row).DefaultIfEmpty(-1).Max(), lastColumn = written.Select(c => c.Position.Column).DefaultIfEmpty(-1).Max();
         if (Enumerable.Range(lastRow + 1, sheet.RowCount - lastRow - 1).Any(r => sheet.IsRowHidden(r) || sheet.GetRowOutlineLevel(r) > 0 || sheet.GetRowHeight(r) is not null)
             || Enumerable.Range(lastColumn + 1, sheet.ColumnCount - lastColumn - 1).Any(c => sheet.GetColumnWidth(c) is not null))
             AddLayout("sizes, hidden rows and row groups after the last entry");

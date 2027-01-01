@@ -250,13 +250,13 @@ public sealed class CellControl : UiElement, IStandardThemedControl
         if (sel is null) return;
         for (int r = sel.Value.StartRow; r <= sel.Value.EndRow; r++)
         {
-            var groups = Sheet.GetRowGroups().Where(g => (r >= g.Start && r <= g.End) || (Sheet.SummaryRowsBelow ? g.End + 1 == r : g.Start - 1 == r));
+            var groups = Sheet.GetRowGroups().Where(g => (r >= g.Start && r <= g.End) || Sheet.GetSummaryRow(g.Start, g.End) == r);
             foreach (var g in groups)
                 Sheet.SetRowGroupCollapsed(g.Start, g.End, g.Level, false);
         }
         for (int c = sel.Value.StartCol; c <= sel.Value.EndCol; c++)
         {
-            var groups = Sheet.GetColumnGroups().Where(g => (c >= g.Start && c <= g.End) || (Sheet.SummaryColumnsRight ? g.End + 1 == c : g.Start - 1 == c));
+            var groups = Sheet.GetColumnGroups().Where(g => (c >= g.Start && c <= g.End) || Sheet.GetSummaryColumn(g.Start, g.End) == c);
             foreach (var g in groups)
                 Sheet.SetColumnGroupCollapsed(g.Start, g.End, g.Level, false);
         }
@@ -269,13 +269,13 @@ public sealed class CellControl : UiElement, IStandardThemedControl
         if (sel is null) return;
         for (int r = sel.Value.StartRow; r <= sel.Value.EndRow; r++)
         {
-            var groups = Sheet.GetRowGroups().Where(g => (r >= g.Start && r <= g.End) || (Sheet.SummaryRowsBelow ? g.End + 1 == r : g.Start - 1 == r));
+            var groups = Sheet.GetRowGroups().Where(g => (r >= g.Start && r <= g.End) || Sheet.GetSummaryRow(g.Start, g.End) == r);
             foreach (var g in groups)
                 Sheet.SetRowGroupCollapsed(g.Start, g.End, g.Level, true);
         }
         for (int c = sel.Value.StartCol; c <= sel.Value.EndCol; c++)
         {
-            var groups = Sheet.GetColumnGroups().Where(g => (c >= g.Start && c <= g.End) || (Sheet.SummaryColumnsRight ? g.End + 1 == c : g.Start - 1 == c));
+            var groups = Sheet.GetColumnGroups().Where(g => (c >= g.Start && c <= g.End) || Sheet.GetSummaryColumn(g.Start, g.End) == c);
             foreach (var g in groups)
                 Sheet.SetColumnGroupCollapsed(g.Start, g.End, g.Level, true);
         }
@@ -967,7 +967,7 @@ public sealed class CellControl : UiElement, IStandardThemedControl
 
                 foreach (var g in groups.Where(grp => grp.Level == lvl))
                 {
-                    int summaryCol = _control.Sheet.SummaryColumnsRight ? g.End + 1 : Math.Max(0, g.Start - 1);
+                    int summaryCol = _control.Sheet.GetSummaryColumn(g.Start, g.End);
                     bool isCollapsed = _control.Sheet.IsColumnGroupCollapsed(g.Start, g.End, g.Level);
 
                     double startLeft = Bounds.X - offsetX + _control.Grid.GetColumnOffset(g.Start);
@@ -1318,7 +1318,7 @@ public sealed class CellControl : UiElement, IStandardThemedControl
 
                 foreach (var g in groups.Where(grp => grp.Level == lvl))
                 {
-                    int summaryRow = _control.Sheet.SummaryRowsBelow ? g.End + 1 : Math.Max(0, g.Start - 1);
+                    int summaryRow = _control.Sheet.GetSummaryRow(g.Start, g.End);
                     bool isCollapsed = _control.Sheet.IsRowGroupCollapsed(g.Start, g.End, g.Level);
 
                     double startTop = Bounds.Y - offsetY + _control.Grid.GetRowOffset(g.Start);

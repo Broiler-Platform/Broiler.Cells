@@ -173,6 +173,34 @@ public sealed class WorkspaceTests
         Assert.Equal("Italic, on", stage.Focus.Name);
     }
 
+    /// <summary>A menu gives the focus back to where it was, which may be closed by then.</summary>
+    [Fact]
+    public void TheFocusNeverStaysOnSomethingHidden()
+    {
+        using var stage = new CellsStage();
+
+        // The editor of a cell, after a command from the menu finished it.
+        stage.Select("C3");
+        stage.Type("new");
+        stage.Choose("Enter", "Format", "Bold");
+        Assert.Equal(stage.View.CellControl.Grid, stage.Session.FocusedElement);
+        stage.Press("Down");
+        Assert.Equal(("new", "C4"), (stage.Sheet[2, 2], stage.View.CellControl.SelectedCell?.ToAddress()));
+
+        // A button that no longer fits.
+        stage.Press("F6", "F6", "F6");
+        var button = Assert.IsType<Broiler.UI.Button.Standard.StandardButton>(stage.Session.FocusedElement);
+        stage.Press("End");
+        stage.Resize(390, 400);
+        Assert.True(CellsStage.IsShown(stage.Session.FocusedElement!), $"{stage.Session.FocusedElement!.AccessibleName} after {button.AccessibleName}");
+
+        // A dialog from the menu. Escape closes the rest of the toolbar that End has opened.
+        stage.Resize(1000, 400);
+        stage.Press("Escape");
+        stage.Choose("Enter", "Help", "About");
+        Assert.Contains(stage.Session.FocusedElement, CellsStage.Descendants(stage.Session.ModalElement!));
+    }
+
     [Fact]
     public void TheFocusStaysInsideAQuestion()
     {
@@ -481,6 +509,7 @@ public sealed class WorkspaceTests
         Assert.False(stage.View.IsRenamingWorksheet);
         Assert.Equal("Stock", stage.View.Workbook.SelectedSheet.Name);
         Assert.Equal("Stock", stage.View.WorksheetTabs.SelectedTab!.Header);
+        Assert.Equal(stage.View.WorksheetTabs, stage.Session.FocusedElement);
         stage.Press("Escape", "Ctrl+Z");
         Assert.Equal("Example", stage.View.Workbook.SelectedSheet.Name);
     }

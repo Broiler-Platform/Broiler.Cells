@@ -525,7 +525,9 @@ public partial class CellsView
 
     private void Ask(UiWindow owner, string title, string question, (string Text, Action Run)[] answers, bool preferLast = false)
     {
-        KeepDialogFocus(CellsPrompt.Ask(owner, GetViewport(), title, question, answers, preferLast));
+        // An answer goes on with a command, and is as well protected as any other command.
+        (string, Action)[] commands = [.. answers.Select(a => (a.Text, (Action)(() => RunCommand(a.Run))))];
+        KeepDialogFocus(CellsPrompt.Ask(owner, GetViewport(), title, question, commands, preferLast));
     }
 
     /// <summary>A menu gives the focus back after its command ran, which would take it away from the dialog.</summary>

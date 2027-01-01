@@ -5,6 +5,7 @@ using Broiler.Documents.Model.Spreadsheets;
 using Broiler.Graphics.Geometry;
 using Broiler.UI;
 using Broiler.UI.Dialog;
+using Broiler.UI.Standard;
 
 namespace Broiler.Cells.UI;
 
@@ -79,7 +80,8 @@ public partial class CellsView
         _noteEditPanel.NoteDeleted += (_, e) => ChangeSheet("Delete note", sheet => sheet.ClearCellNote(e.Row, e.Column));
         _conditionalFormatPanel.RuleApplied += (_, _) => SetStatus($"Formatting added to {CellRanges.Describe(_conditionalFormatPanel.CurrentRange)}.");
         _conditionalFormatPanel.RulesCleared += (_, _) => SetStatus($"Cleared formatting rules on {CellRanges.Describe(_conditionalFormatPanel.CurrentRange)}.");
-        _dataValidationPanel.ValidationApplied += (_, _) => SetStatus($"Validation set on {CellRanges.Describe(_dataValidationPanel.CurrentRange)}.");
+        _dataValidationPanel.ValidationApplied += (_, _) => SetStatus($"Validation set on {CellRanges.Describe(_dataValidationPanel.CurrentRange)}."
+            + (_dataValidationPanel.IsFormulaOnlyKept ? " Cells keeps the formula in the file but does not check it." : string.Empty));
         _dataValidationPanel.ValidationCleared += (_, _) => SetStatus($"Cleared validation on {CellRanges.Describe(_dataValidationPanel.CurrentRange)}.");
         _sortDialog.SortApplied += () => SetStatus($"Sorted {CellRanges.Describe(_sortDialog.CurrentRange)}.");
         _filterDropdownPopup.FilterApplied += (column, _, _) => ReportFilter(column);
@@ -217,7 +219,10 @@ public partial class CellsView
         ObserveRename(input);
         UpdateToolbarStop();
         if (Session is not { } session || (_requestedFocus is null && _dialogFocus is null))
+        {
+            KeepFocusVisible();
             return;
+        }
 
         // A menu command chosen with Space is followed by the space itself. Let it pass where it does nothing, instead of
         // typing it into the field that is about to get the focus.
@@ -236,6 +241,41 @@ public partial class CellsView
         _dialogFocus = null;
         if (wanted is { IsDisposed: false, CanFocus: true } && wanted.Session == session)
             session.SetFocus(wanted);
+        KeepFocusVisible();
+    }
+
+    /// <summary>
+    /// Makes sure that the keyboard works on something the user can see. A menu, for example, gives the focus back to where
+    /// it was, and that may be closed by now, or behind the dialog that the menu opened.
+    /// </summary>
+    private void KeepFocusVisible()
+    {
+        if (Session is not { } session)
+            return;
+
+        if (session.ModalElement is { } modal)
+        {
+            if (!modal.ContainsFocus())
+                new StandardFocusScope(session).MoveFocus(1, modal);
+        }
+        else if (session.FocusedElement is { } focused && IsHidden(focused))
+        {
+            _cellControl.Grid.KeyboardTarget.Focus();
+        }
+    }
+
+    /// <summary>Whether a control of this view is not shown. Toolbar buttons that do not fit only lose their place.</summary>
+    private bool IsHidden(UiElement control)
+    {
+        bool isHidden = control.Parent == _toolbar && control.Bounds.IsEmpty;
+        for (var element = control; element is not null; element = element.Parent)
+        {
+            if (element == this)
+                return isHidden;
+            isHidden |= element.Visibility != UiVisibility.Visible;
+        }
+
+        return false; // it belongs to another window
     }
 
     protected override void OnAttached()

@@ -172,6 +172,17 @@ public sealed class ConditionalFormatPanel : CellsPanel
             return;
         }
 
+        // Only "equal to" compares text as well.
+        if (SelectedType == ConditionalFormatRuleType.CellIs && SelectedOperator != ConditionalFormatOperator.Equal)
+        {
+            var wrong = !IsNumber(first) ? Val1Edit : values > 1 && !IsNumber(second) ? Val2Edit : null;
+            if (wrong is not null)
+            {
+                ShowError("Enter a number such as 10 or 2.5.", wrong);
+                return;
+            }
+        }
+
         var style = RuleChoices.Styles[Math.Max(0, _style.Value)];
         bool isScale = SelectedType == ConditionalFormatRuleType.ColorScale;
         var format = new ConditionalFormat([range], [new ConditionalFormatRule(
@@ -190,6 +201,9 @@ public sealed class ConditionalFormatPanel : CellsPanel
         RuleApplied?.Invoke(this, EventArgs.Empty);
         Hide();
     }
+
+    private static bool IsNumber(string text) =>
+        double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _);
 
     public void Clear()
     {

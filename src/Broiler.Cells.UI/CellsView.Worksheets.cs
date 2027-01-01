@@ -142,6 +142,9 @@ public partial class CellsView
 
     public void RemoveWorksheet()
     {
+        if (_workbook.Sheets.Count == 1)
+            throw new InvalidOperationException("A workbook needs at least one worksheet.");
+
         CommitWorksheetEdit();
         SettlePanels(() =>
         {
@@ -217,24 +220,25 @@ public partial class CellsView
         {
             if (_sheetName.Text.Trim() != _workbook.SelectedSheet.Name)
                 RenameWorksheet(_sheetName.Text);
-            EndRename(returnFocus: keepOpenOnError);
+            EndRename();
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException)
         {
             SetStatus(error.Message);
             Session?.AnnounceStatus(_sheetName, error.Message);
             if (!keepOpenOnError)
-                EndRename(returnFocus: false);
+                EndRename();
         }
     }
 
-    private void EndRename(bool returnFocus)
+    private void EndRename()
     {
         if (!IsRenamingWorksheet)
             return;
 
+        bool hadFocus = Session?.FocusedElement == _sheetName;
         _sheetName.Visibility = UiVisibility.Collapsed;
-        if (returnFocus)
+        if (hadFocus)
             _sheetTabs.Focus();
         Invalidate(UiInvalidationKind.Measure | UiInvalidationKind.Arrange | UiInvalidationKind.Render);
     }
@@ -278,7 +282,7 @@ public partial class CellsView
     private void WorkbookStructureChanged(object? sender, EventArgs args)
     {
         EndRemovalRequest();
-        EndRename(returnFocus: false);
+        EndRename();
         foreach (var editor in _editors.Where(e => e.IsPanelVisible))
             editor.RefreshHeading();
         RefreshWorksheetTabs();
@@ -306,7 +310,7 @@ public partial class CellsView
         if (_displayedWorksheet is not null && _displayedWorksheet != _workbook.SelectedSheet)
             HideSheetPanels();
         EndRemovalRequest();
-        EndRename(returnFocus: false);
+        EndRename();
 
         _displayedWorksheet = _workbook.SelectedSheet;
         _isShowingWorksheet = true;

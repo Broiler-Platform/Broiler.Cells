@@ -368,4 +368,29 @@ public sealed class GroupingAndOutlineTests
             if (File.Exists(odsPath)) File.Delete(odsPath);
         }
     }
+
+    /// <summary>A group up to the edge has no row or column after it for its button, which ended the application.</summary>
+    [Theory]
+    [InlineData("A1:J10", 9, 9)]
+    [InlineData("A4:D10", 2, 4)]
+    [InlineData("F1:J3", 3, 4)]
+    public void AGroupAtTheEdgeOfTheSheetCanBeClosedAndOpened(string range, int rowWithButton, int columnWithButton)
+    {
+        using var stage = new CellsStage(new SheetModel(10, 10), height: 600);
+        stage.Select(range);
+        stage.Press("Shift+Alt+Right");
+        stage.Sheet.GroupColumns(CellsFixtures.Range(range).StartCol, CellsFixtures.Range(range).EndCol);
+        stage.Frame();
+        var (rows, columns) = (Assert.Single(stage.Sheet.GetRowGroups()), Assert.Single(stage.Sheet.GetColumnGroups()));
+        Assert.Equal(rowWithButton, stage.Sheet.GetSummaryRow(rows.Start, rows.End));
+        Assert.Equal(columnWithButton, stage.Sheet.GetSummaryColumn(columns.Start, columns.End));
+
+        stage.Run("data.hide-detail");
+        Assert.True(stage.Sheet.IsRowHidden(rows.End) && stage.Sheet.IsColumnHidden(columns.End));
+        stage.Run("data.show-detail");
+        Assert.Empty(stage.Sheet.HiddenRows);
+        Assert.Empty(stage.Sheet.HiddenColumns);
+        stage.Sheet.ToggleRowGroup(rowWithButton);
+        Assert.True(stage.Sheet.IsRowHidden(rows.Start));
+    }
 }

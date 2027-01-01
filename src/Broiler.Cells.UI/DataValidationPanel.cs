@@ -58,6 +58,10 @@ public sealed class DataValidationPanel : CellsPanel
     public DataValidationType SelectedType => _type.Value;
     public DataValidationOperator SelectedOperator => _operator.Value;
     public DataValidationErrorStyle SelectedErrorStyle => _alert.Value;
+
+    /// <summary>Whether the rule is a formula that Cells does not calculate. Only TRUE and FALSE have an effect here.</summary>
+    internal bool IsFormulaOnlyKept => SelectedType == DataValidationType.Custom && !bool.TryParse(Val1Edit.Text.Trim().TrimStart('='), out _);
+
     public bool AllowBlank => _allowBlank.IsChecked == true;
     public bool ShowDropdown => _showDropdown.IsChecked == true;
 
@@ -74,12 +78,14 @@ public sealed class DataValidationPanel : CellsPanel
     public void SetSheet(SheetModel sheet) => _defaultSheet = sheet;
 
     private SheetModel? _defaultSheet;
+    private (string? First, string? Second) _openedLimits;
 
     public void ShowForRange(CellRangeAddress range, SheetModel? sheet = null, DataValidation? existing = null)
     {
         CurrentRange = range;
         RangeEdit.Text = CellRanges.Describe(range);
         Reset();
+        _openedLimits = (existing?.Formula1, existing?.Formula2);
         if (existing is not null)
         {
             _type.Show(existing.Type);
@@ -142,7 +148,7 @@ public sealed class DataValidationPanel : CellsPanel
         Val1Edit.ToolTipText = SelectedType switch
         {
             DataValidationType.List => "Items separated by commas, or a range such as =D1:D5",
-            DataValidationType.Custom => "TRUE or FALSE",
+            DataValidationType.Custom => "TRUE or FALSE. Other formulas are kept in the file but not checked.",
             DataValidationType.Date => "A date such as 2026-01-31",
             DataValidationType.TextLength => "A number of characters",
             _ => "A number",
@@ -188,6 +194,30 @@ public sealed class DataValidationPanel : CellsPanel
         {
             ShowError("Enter the largest allowed value too.", Val2Edit);
             return;
+        }
+
+        // The limits of an opened rule may be references. They stay as they are until someone changes them.
+        if (Compares && (first, NeedsTwoValues ? second : null) != _openedLimits)
+        {
+            string expected = SelectedType switch
+            {
+                DataValidationType.Date => "Enter a date such as 2026-01-31.",
+                DataValidationType.Decimal => "Enter a number such as 10 or 2.5.",
+                _ => "Enter a whole number such as 10.",
+            };
+            var wrong = !DataValidationEngine.IsLimit(SelectedType, first) ? Val1Edit
+                : NeedsTwoValues && !DataValidationEngine.IsLimit(SelectedType, second) ? Val2Edit : null;
+            if (wrong is not null)
+            {
+                ShowError(expected, wrong);
+                return;
+            }
+
+            if (NeedsTwoValues && !DataValidationEngine.AreInOrder(SelectedType, first, second))
+            {
+                ShowError("The maximum is smaller than the minimum.", Val2Edit);
+                return;
+            }
         }
 
         var rule = new DataValidation(

@@ -109,41 +109,20 @@ public static class SheetDocumentSerializer
 
             grid.ImportedWorksheet = worksheet;
 
-            // Restore collapsed groups based on collapsed rows or columns
-            foreach (var rg in grid.GetRowGroups())
+            // A group is closed when nothing in it is shown. One hidden row, such as from a filter, does not close it, and
+            // neither does a closed group inside it.
+            foreach (var group in grid.GetRowGroups())
             {
-                bool anyCollapsed = false;
-                for (int r = rg.Start; r <= rg.End; r++)
-                {
-                    var rObj = worksheet.Rows.FirstOrDefault(row => row.RowIndex == r);
-                    if (rObj != null && (rObj.Collapsed || rObj.Hidden))
-                    {
-                        anyCollapsed = true;
-                        break;
-                    }
-                }
-                if (anyCollapsed)
-                    grid.SetRowGroupCollapsed(rg.Start, rg.End, rg.Level, true);
+                if (Enumerable.Range(group.Start, group.End - group.Start + 1).All(grid.IsRowHidden))
+                    grid.SetRowGroupCollapsed(group.Start, group.End, group.Level, true);
             }
 
-            if (worksheet.Columns != null)
+            foreach (var group in grid.GetColumnGroups())
             {
-                foreach (var cg in grid.GetColumnGroups())
-                {
-                    bool anyCollapsed = false;
-                    for (int c = cg.Start; c <= cg.End; c++)
-                    {
-                        var cObj = worksheet.Columns.FirstOrDefault(col => col.ColumnIndex == c);
-                        if (cObj != null && (cObj.Collapsed || cObj.Hidden))
-                        {
-                            anyCollapsed = true;
-                            break;
-                        }
-                    }
-                    if (anyCollapsed)
-                        grid.SetColumnGroupCollapsed(cg.Start, cg.End, cg.Level, true);
-                }
+                if (Enumerable.Range(group.Start, group.End - group.Start + 1).All(grid.IsColumnHidden))
+                    grid.SetColumnGroupCollapsed(group.Start, group.End, group.Level, true);
             }
+
             if (editing is null)
             {
                 editing = new WorkbookModel(grid, worksheet.Name);

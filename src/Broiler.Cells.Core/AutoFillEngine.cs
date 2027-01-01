@@ -503,6 +503,7 @@ public static class AutoFillEngine
 
     private static void ApplyFormatting(SheetModel sheet, int targetRow, int targetCol, CellContent sourceContent)
     {
+        if (sheet.IsCoveredCell(targetRow, targetCol)) return;
         sheet.SetCellFont(targetRow, targetCol, sourceContent.Font);
         sheet.SetCellShading(targetRow, targetCol, sourceContent.Shading);
         sheet.SetCellBorders(targetRow, targetCol, sourceContent.Borders);

@@ -26,7 +26,7 @@ public sealed class FileRoundTripTests
         var problems = new ConcurrentBag<string>();
         Parallel.ForEach(Contents, content =>
         {
-            if (FindProblem(content.Value, extension) is { } problem)
+            if (FindProblem(Create(content.Value), extension) is { } problem)
                 problems.Add($"{content.Key}: {problem}");
         });
         Assert.True(problems.IsEmpty, string.Join('\n', problems.Order()));
@@ -56,9 +56,9 @@ public sealed class FileRoundTripTests
         Assert.Contains(FormatOmissions.Find(sheet, "copy.csv"), o => o.Content == "2 styled cells");
     }
 
-    private static string? FindProblem(Action<SheetModel> create, string extension)
+    /// <summary>Saves and reopens a workbook, and says what was lost without being named or named without being lost.</summary>
+    internal static string? FindProblem(WorkbookModel workbook, string extension)
     {
-        var workbook = Create(create);
         bool isText = extension == ".csv";
         var before = Read(workbook, isText);
         var omissions = FormatOmissions.Find(workbook.Sheets[0].Sheet, "book" + extension)
@@ -66,10 +66,10 @@ public sealed class FileRoundTripTests
         string named = FormatOmissions.Describe(omissions);
         bool isRefused = Array.Exists(omissions, o => o.StopsExport);
 
-        HashSet<string> after;
+        WorkbookModel reopened;
         try
         {
-            after = Read(Reopen(workbook, extension), isText);
+            reopened = Reopen(workbook, extension);
         }
         catch (Exception error) when (error is InvalidDataException or NotSupportedException)
         {
@@ -79,12 +79,24 @@ public sealed class FileRoundTripTests
 
         if (isRefused)
             return "written although it was said to be refused: " + named;
-        string[] changes = [.. before.Except(after).Select(l => "- " + l), .. after.Except(before).Select(l => "+ " + l)];
+        var after = Read(reopened, isText);
+        string[] changes = [.. before.Except(after).Select(l => "- " + l), .. after.Except(before).Select(l => "+ " + l),
+            .. workbook.Sheets.Zip(reopened.Sheets, (a, b) => FindSizeChanges(a.Name, a.Sheet, b.Sheet)).SelectMany(c => c)];
         if (changes.Length > 0)
             return named.Length > 0 ? null : string.Join("  ", changes.Take(4));
 
         // The text of a number in a CSV file can look the same without being the same number.
         return named.Length == 0 || (isText && named.Contains("formatted number")) ? null : "named although it came back: " + named;
+    }
+
+    /// <summary>Sizes may change a little, because each format has its own unit for them.</summary>
+    private static IEnumerable<string> FindSizeChanges(string name, SheetModel before, SheetModel after)
+    {
+        static bool Differ(double? a, double? b, double usual) => Math.Abs((a ?? usual) - (b ?? usual)) > 1;
+        return Enumerable.Range(0, before.RowCount).Where(r => Differ(before.GetRowHeight(r), after.GetRowHeight(r), SheetModel.DefaultRowHeight))
+                .Select(r => $"{name} row {r + 1} {before.GetRowHeight(r)} -> {after.GetRowHeight(r)}")
+            .Concat(Enumerable.Range(0, before.ColumnCount).Where(c => Differ(before.GetColumnWidth(c), after.GetColumnWidth(c), SheetModel.DefaultColumnWidth))
+                .Select(c => $"{name} column {c + 1} {before.GetColumnWidth(c)} -> {after.GetColumnWidth(c)}"));
     }
 
     private static WorkbookModel Create(Action<SheetModel> create)
@@ -118,25 +130,19 @@ public sealed class FileRoundTripTests
         {
             var sheet = worksheet.Sheet;
             Add(worksheet.Name, "exists", "");
-            foreach (var position in sheet.PopulatedPositions)
+            foreach (var position in sheet.PopulatedPositions.Where(p => !sheet.IsCoveredCell(p.Row, p.Column)))
                 AddCell($"{worksheet.Name}!{position.ToAddress()}", sheet, position);
 
-            for (int row = 0; row < 12 && row < sheet.RowCount; row++)
-            {
-                double height = sheet.GetRowHeight(row) ?? SheetModel.DefaultRowHeight;
-                Add(worksheet.Name, $"row {row + 1}", $"{height:0} {sheet.IsRowHidden(row)} {sheet.GetRowOutlineLevel(row)}", $"{SheetModel.DefaultRowHeight:0} False 0");
-            }
+            for (int row = 0; row < sheet.RowCount; row++)
+                Add(worksheet.Name, $"row {row + 1}", (sheet.IsRowHidden(row), sheet.GetRowOutlineLevel(row)), "(False, 0)");
+            for (int column = 0; column < sheet.ColumnCount; column++)
+                Add(worksheet.Name, $"column {column + 1}", (sheet.IsColumnHidden(column), sheet.GetColumnOutlineLevel(column)), "(False, 0)");
 
-            for (int column = 0; column < 10 && column < sheet.ColumnCount; column++)
-            {
-                double width = sheet.GetColumnWidth(column) ?? SheetModel.DefaultColumnWidth;
-                Add(worksheet.Name, $"column {column + 1}", $"{width:0} {sheet.IsColumnHidden(column)} {sheet.GetColumnOutlineLevel(column)}", $"{SheetModel.DefaultColumnWidth:0} False 0");
-            }
-
-            foreach (var group in sheet.GetRowGroups())
-                Add(worksheet.Name, "row group", $"{group} {sheet.IsRowGroupCollapsed(group.Start, group.End, group.Level)}");
-            foreach (var group in sheet.GetColumnGroups())
-                Add(worksheet.Name, "column group", $"{group} {sheet.IsColumnGroupCollapsed(group.Start, group.End, group.Level)}");
+            // A group is as good as closed when something else hides all of it, such as the group around it.
+            foreach (var (start, end, level) in sheet.GetRowGroups())
+                Add(worksheet.Name, "row group", (start, end, level, Enumerable.Range(start, end - start + 1).All(sheet.IsRowHidden)));
+            foreach (var (start, end, level) in sheet.GetColumnGroups())
+                Add(worksheet.Name, "column group", (start, end, level, Enumerable.Range(start, end - start + 1).All(sheet.IsColumnHidden)));
             foreach (var merge in sheet.Merges)
                 Add(worksheet.Name, "merge", merge);
             Add(worksheet.Name, "panes", (sheet.FrozenRows, sheet.FrozenColumns, sheet.SplitRows, sheet.SplitColumns), "(0, 0, 0, 0)");
@@ -158,10 +164,11 @@ public sealed class FileRoundTripTests
         {
             var content = sheet.GetContent(position.Row, position.Column);
             var value = content.Value;
-            Add(where, "text", string.Concat(sheet[position].Where(c => c == '\n' || !char.IsControl(c))));
+            if (!string.IsNullOrWhiteSpace(sheet[position]))
+                Add(where, "text", string.Concat(sheet[position].Where(c => c == '\n' || !char.IsControl(c))));
             if (!isText)
             {
-                Add(where, "kind", value.Type, "Empty");
+                Add(where, "kind", string.IsNullOrWhiteSpace(sheet[position]) ? CellValueType.Empty : value.Type, "Empty");
                 Add(where, "number format", content.NumberFormat, "General");
             }
 
@@ -225,6 +232,9 @@ public sealed class FileRoundTripTests
             all["web link on " + where] = s => s.SetCellHyperlink(row, column, "https://example.com/?a=1&b=2", "a tip <&>");
         }
 
+        all["bold before an entry"] = s => { s.SetCellFont(5, 0, new InlineStyle { Bold = true }); s.SetInput(5, 2, "entry"); };
+        all["number format on an empty cell"] = s => s.SetNumberFormat(8, 4, "0.00");
+        all["note without an author"] = s => s.SetCellNote(1, 0, "a note");
         all["transparent fill"] = s => s.SetCellShading(1, 0, new BColor(200, 2, 3, 128));
         all["transparent text"] = s => s.SetCellFont(1, 0, new InlineStyle { Foreground = new BColor(200, 2, 3, 128) });
         foreach (var style in new[] { TableBorderStyle.Solid, TableBorderStyle.Dotted, TableBorderStyle.Dashed })
@@ -245,6 +255,9 @@ public sealed class FileRoundTripTests
 
         all["row groups"] = s => { s.GroupRows(0, 2); s.GroupRows(1, 2); };
         all["collapsed rows"] = s => { s.GroupRows(0, 1); s.SetRowGroupCollapsed(0, 1, collapsed: true); };
+        all["a hidden row in a group"] = s => { s.GroupRows(0, 3); s.SetRowHidden(1, true); };
+        all["a closed group in an open one"] = s => { s.GroupRows(0, 3); s.GroupRows(1, 2); s.SetRowGroupCollapsed(1, 2, collapsed: true); };
+        all["a hidden column in a group"] = s => { s.GroupColumns(0, 3); s.SetColumnHidden(1, true); };
         all["column groups"] = s => s.GroupColumns(0, 1);
         all["collapsed columns"] = s => { s.GroupColumns(0, 1); s.SetColumnGroupCollapsed(0, 1, collapsed: true); };
         all["row group after the last entry"] = s => s.GroupRows(8, 9);

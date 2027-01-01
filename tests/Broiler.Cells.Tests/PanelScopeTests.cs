@@ -460,4 +460,64 @@ public sealed class PanelScopeTests
             .Select(c => sheet[c.Row, c.Column] + sheet.GetCellNote(c.Row, c.Column)?.Text + sheet.GetCellHyperlink(c.Row, c.Column)?.Target)),
         string.Join('|', Enumerable.Range(0, sheet.RowCount).Where(sheet.IsRowHidden)),
         sheet.AutoFilter?.Columns.Count.ToString());
+
+    [Theory]
+    [InlineData(DataValidationType.WholeNumber, "1.5", "10", "Value", "whole number")]
+    [InlineData(DataValidationType.WholeNumber, "1", "=B2", "Maximum", "whole number")]
+    [InlineData(DataValidationType.Decimal, "1,5", "10", "Value", "number such as 10 or 2.5")]
+    [InlineData(DataValidationType.Date, "soon", "2026-12-31", "Value", "date such as")]
+    [InlineData(DataValidationType.Date, "2026-12-31", "2026-01-01", "Maximum", "smaller than the minimum")]
+    [InlineData(DataValidationType.TextLength, "10", "2", "Maximum", "smaller than the minimum")]
+    public void AValidationOnlyTakesLimitsItCanCompareWith(DataValidationType type, string low, string high, string field, string reason)
+    {
+        using var stage = new CellsStage();
+        stage.Select("B2");
+        stage.Run("data.validation");
+        var panel = stage.View.DataValidationDialog;
+        panel.SelectType(type);
+        (panel.Val1Edit.Text, panel.Val2Edit.Text) = (low, high);
+        stage.Press("Enter");
+        Assert.Contains(reason, panel.ErrorText);
+        Assert.Equal(field == "Maximum" ? panel.Val2Edit : panel.Val1Edit, stage.Session.FocusedElement);
+        Assert.Empty(stage.Sheet.DataValidations);
+
+        // A rule from a file may refer to cells. Its other settings can still be changed.
+        stage.Press("Escape");
+        stage.Sheet.AddDataValidation(new DataValidation([Range("B2")], type, DataValidationOperator.Between, "=C1", "=C2"));
+        stage.Run("data.validation");
+        panel.ErrorMsgEdit.Text = "Ask the office.";
+        stage.Press("Enter");
+        Assert.Equal(("=C1", "Ask the office."), (Assert.Single(stage.Sheet.DataValidations).Formula1, stage.Sheet.DataValidations[0].ErrorMessage));
+    }
+
+    [Theory]
+    [InlineData("greater-than", "=B2", "", true)]
+    [InlineData("less-than", "ten", "", true)]
+    [InlineData("between", "1", "B2", true)]
+    [InlineData("between", "10", "1", false)]
+    [InlineData("equal-to", "ten", "", false)]
+    public void AComparisonOnlyTakesNumbers(string rule, string first, string second, bool isRefused)
+    {
+        using var stage = new CellsStage();
+        stage.Select("B2:B3");
+        stage.Run("format.conditional." + rule);
+        var panel = stage.View.ConditionalFormatDialog;
+        (panel.Val1Edit.Text, panel.Val2Edit.Text) = (first, second);
+        stage.Press("Enter");
+        Assert.Equal(isRefused, panel.ErrorText.Contains("Enter a number"));
+        Assert.Equal(isRefused ? 0 : 1, stage.Sheet.ConditionalFormats.Count);
+    }
+
+    [Fact]
+    public void RemovingTheOnlyWorksheetIsRefusedAtOnce()
+    {
+        using var stage = new CellsStage();
+        stage.Select("B2");
+        stage.Run("data.validation");
+        stage.Type("Yes,No");
+        stage.Click(stage.Button("Remove worksheet"));
+        Assert.Null(stage.Question);
+        Assert.Contains("at least one worksheet", stage.View.StatusText);
+        Assert.Single(stage.View.Workbook.Sheets);
+    }
 }

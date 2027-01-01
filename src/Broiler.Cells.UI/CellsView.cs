@@ -779,10 +779,12 @@ public partial class CellsView : UiElement
 
         var sheet = _cellControl.Sheet;
         int outside = cells.Count(c => c.Position.Row >= sheet.RowCount || c.Position.Column >= sheet.ColumnCount);
+        int covered = cells.Count(c => c.Text.Length > 0 && sheet.IsCoveredCell(c.Position.Row, c.Position.Column));
         int refused = _cellControl.Grid.SetCells("Paste", cells);
         string left = string.Join(" ", new[]
         {
             refused > 0 ? $"{CellRanges.DescribeCount(refused)} kept their value because the pasted one is not valid there." : "",
+            covered > 0 ? $"{CellRanges.DescribeCount(covered)} could not be shown because a merged range covers the place. Unmerge it and paste again." : "",
             outside > 0 ? $"{CellRanges.DescribeCount(outside)} did not fit on this worksheet, which ends at {CellPosition.FormatAddress(sheet.RowCount - 1, sheet.ColumnCount - 1)}." : "",
         }.Where(s => s.Length > 0));
         SetStatus(left.Length > 0 ? left : $"Pasted {CellRanges.DescribeCount(cells.Count)}.");
@@ -1031,16 +1033,17 @@ public partial class CellsView : UiElement
             _cellControl.AutoFitColumn(pos.Column);
     }
 
-    /// <summary>The selected cells. For whole rows and columns, all cells in them.</summary>
+    /// <summary>
+    /// The selected cells. For whole rows and columns, all cells in them. Cells that a merged range covers are left out.
+    /// </summary>
     private IEnumerable<CellPosition> SelectedCells()
     {
         var grid = _cellControl.Grid;
         int rows = grid.Sheet.RowCount, columns = grid.Sheet.ColumnCount;
-        if (grid.SelectedRows.Count > 0)
-            return grid.SelectedRows.SelectMany(r => Enumerable.Range(0, columns).Select(c => new CellPosition(r, c)));
-        if (grid.SelectedColumns.Count > 0)
-            return grid.SelectedColumns.SelectMany(c => Enumerable.Range(0, rows).Select(r => new CellPosition(r, c)));
-        return GetSelectedOrActiveRange().EnumerateCells(rows, columns).Select(a => new CellPosition(a.Row, a.Column));
+        var cells = grid.SelectedRows.Count > 0 ? grid.SelectedRows.SelectMany(r => Enumerable.Range(0, columns).Select(c => new CellPosition(r, c)))
+            : grid.SelectedColumns.Count > 0 ? grid.SelectedColumns.SelectMany(c => Enumerable.Range(0, rows).Select(r => new CellPosition(r, c)))
+            : GetSelectedOrActiveRange().EnumerateCells(rows, columns).Select(a => new CellPosition(a.Row, a.Column));
+        return cells.Where(c => !grid.Sheet.IsCoveredCell(c.Row, c.Column));
     }
 
     /// <summary>Changes every selected cell as one undoable operation.</summary>

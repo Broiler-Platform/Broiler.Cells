@@ -65,7 +65,7 @@ the worksheets and content that would be left out:
   Currency, Time and Scientific presets. Cells then offers XLSX instead. It also asks
   before saving custom validations and those with "greater than or equal to" or "less
   than or equal to", because their conditions would change. The message after saving
-  mentions smaller losses: font and alignment of empty cells, transparency of colors,
+  mentions smaller losses: font, alignment and number format of empty cells, transparent colors,
   sizes, hidden rows and row groups after the last entry, and whether a filter shows
   blank cells.
 - **XLS** is only written when it can hold the whole workbook. It has no notes, links,

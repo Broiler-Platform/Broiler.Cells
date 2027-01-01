@@ -691,4 +691,19 @@ public sealed class DataValidationTests
         Assert.Equal(6, workbook.Sheets[1].Sheet.Where("A1:T20", (r, c) => workbook.Sheets[1].Sheet.GetDataValidation(r, c) is not null).Length);
     }
 
+    /// <summary>Such a limit counted as zero, so an opened file refused valid entries.</summary>
+    [Theory]
+    [InlineData(DataValidationType.WholeNumber, "12")]
+    [InlineData(DataValidationType.Decimal, "12.5")]
+    [InlineData(DataValidationType.Date, "2026-01-31")]
+    [InlineData(DataValidationType.TextLength, "twelve")]
+    public void ALimitThatCannotBeReadRefusesNothing(DataValidationType type, string input)
+    {
+        var sheet = new SheetModel(5, 5);
+        foreach (var comparison in Enum.GetValues<DataValidationOperator>())
+        {
+            var rule = new DataValidation([CellsFixtures.Range("A1")], type, comparison, "=B1", "=B2");
+            Assert.True(DataValidationEngine.Validate(sheet, 0, 0, input, rule).IsValid, comparison.ToString());
+        }
+    }
 }

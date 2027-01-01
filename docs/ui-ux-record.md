@@ -102,7 +102,7 @@ A thousand single edits take 0.7 MB. The limit is 100 operations or 200,000 reme
 | XLSX | Exact border widths, which become the nearest preset | Nothing to decide |
 | ODS | Number formats with several parts, times or exponents, such as Currency, Time and Scientific | The writer refuses them, so XLSX is offered |
 | ODS | The conditions of custom validations, and of those with *at least* or *at most* | Asks first |
-| ODS | Font and alignment of empty cells, transparency, sizes and row groups after the last entry, the blank choice of a filter | Mentions it after saving |
+| ODS | Font, alignment and number format of empty cells, transparency, sizes and row groups after the last entry, the blank choice of a filter | Mentions it after saving |
 | XLS | Notes, links, merged cells, panes, filters, rules, most formulas and free colors | The writer refuses the workbook, so XLSX is offered |
 | CSV, TSV | Everything except the text of one worksheet | Asks first. Layout is mentioned after saving |
 | HTML, Markdown, PDF | | These are exports and never count as saved |

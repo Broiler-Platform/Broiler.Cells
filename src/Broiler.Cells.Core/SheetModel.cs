@@ -506,6 +506,21 @@ public sealed partial class SheetModel
         return false;
     }
 
+    /// <summary>The row that has the button of a row group.</summary>
+    public int GetSummaryRow(int start, int end) => FindSummary(_summaryRowsBelow, start, end, RowCount);
+
+    /// <summary>The column that has the button of a column group.</summary>
+    public int GetSummaryColumn(int start, int end) => FindSummary(_summaryColumnsRight, start, end, ColumnCount);
+
+    // At the edge of the sheet there is nothing on the usual side, so the button moves to the other one. Only a group of
+    // everything has it inside.
+    private static int FindSummary(bool isAfter, int start, int end, int count)
+    {
+        int previous = start - 1, next = end + 1 < count ? end + 1 : -1;
+        var (usual, other) = isAfter ? (next, previous) : (previous, next);
+        return usual >= 0 ? usual : other >= 0 ? other : end;
+    }
+
     public void ToggleRowGroup(int row, int? level = null)
     {
         var groups = GetRowGroups();
@@ -513,8 +528,7 @@ public sealed partial class SheetModel
         foreach (var g in groups)
         {
             if (level.HasValue && g.Level != level.Value) continue;
-            int summary = _summaryRowsBelow ? g.End + 1 : Math.Max(0, g.Start - 1);
-            if (summary == row)
+            if (GetSummaryRow(g.Start, g.End) == row)
             {
                 if (target == null || g.Level > target.Value.Level)
                     target = g;
@@ -547,8 +561,7 @@ public sealed partial class SheetModel
         foreach (var g in groups)
         {
             if (level.HasValue && g.Level != level.Value) continue;
-            int summary = _summaryColumnsRight ? g.End + 1 : Math.Max(0, g.Start - 1);
-            if (summary == column)
+            if (GetSummaryColumn(g.Start, g.End) == column)
             {
                 if (target == null || g.Level > target.Value.Level)
                     target = g;
@@ -1264,7 +1277,7 @@ public sealed partial class SheetModel
 
             // Only a formula's text depends on calculation. Everything else can be compared without it.
             string current = before.Formula is null ? GetStoredText(pos) : this[row, column];
-            if (current == next) return;
+            if (current == next || (next.Length > 0 && IsCoveredCell(row, column))) return;
 
             using var edit = BeginEdit("Edit cell");
             StoreCell(pos, before with
@@ -1328,7 +1341,7 @@ public sealed partial class SheetModel
             ColumnSpan: original.ColumnSpan,
             RowSpan: original.RowSpan,
             WrapText: original.WrapText,
-            Note: original.Note,
+            Note: original.Note is { Author: "Author" } note ? note with { Author = null } : original.Note, // XLSX files call someone without a name that
             Hyperlink: original.Hyperlink);
     }
 
@@ -1383,6 +1396,7 @@ public sealed partial class SheetModel
         input = CellText.UnifyLineBreaks(input);
         var before = GetStoredContent(row, column);
         if (!force && mode == CellEntryMode.Auto && input == before.Input) return;
+        if (input.Length > 0 && IsCoveredCell(row, column)) return;
 
         // Clearing a cell also removes its link, which would otherwise stay behind with nothing to show for it.
         bool dropsLink = input.Length == 0 && before.Hyperlink is not null;
@@ -1413,6 +1427,7 @@ public sealed partial class SheetModel
     /// </summary>
     internal void PutCell(int row, int column, CellContent content)
     {
+        if (IsCoveredCell(row, column)) return;
         var before = GetStoredContent(row, column);
         var next = content with { ColumnSpan = before.ColumnSpan, RowSpan = before.RowSpan };
         using var edit = BeginEdit("Edit cell");
@@ -1567,6 +1582,10 @@ public sealed partial class SheetModel
         return false;
     }
 
+    /// <summary>
+    /// Whether a merged range shows another cell in this place. Such a cell stays empty: nobody would see what is in it, and
+    /// files do not keep it.
+    /// </summary>
     public bool IsCoveredCell(int row, int column)
     {
         for (int i = 0; i < _merges.Count; i++)
