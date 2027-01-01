@@ -79,6 +79,39 @@ public sealed class WorkspaceTests
         }
     }
 
+    public static TheoryData<string> Panels => [.. OpenPanels.PanelNames];
+
+    /// <summary>
+    /// Everything that does not say it is enabled is read as "unavailable", also a whole panel. The labels of the toolkit
+    /// never say it, but the keyboard does not stop at them.
+    /// </summary>
+    [Theory, MemberData(nameof(Panels))]
+    public void NoPartOfAPanelIsCalledUnavailable(string name)
+    {
+        using var stage = OpenPanels.Open(name, 1000, 400, out var panel);
+        Assert.All(CellsStage.Descendants(panel).Prepend(panel).Where(CellsStage.IsShown), part =>
+        {
+            var node = part.GetSemanticNode();
+            bool isDisabled = part is StandardButton { IsEnabled: false } or StandardComboBox { IsEnabled: false };
+            Assert.True(isDisabled || node.Role is UiSemanticRole.Generic or UiSemanticRole.Label || node.State.HasFlag(UiSemanticState.Enabled),
+                $"{node.Role} {node.Name} is unavailable.");
+        });
+    }
+
+    [Fact]
+    public void TheSheetSaysWhichCellIsActive()
+    {
+        using var stage = new CellsStage();
+        string? Description() => stage.View.CellControl.Grid.GetSemanticNode().Description;
+        stage.Select("A3");
+        Assert.Equal("A3 Pens", Description());
+        stage.Press("Right", "Right");
+        Assert.Equal("C3 empty", Description());
+        stage.Type("new");
+        stage.Press("Enter");
+        Assert.Equal("C3 new", Description());
+    }
+
     [Fact]
     public void EveryButtonSaysInWordsWhatItDoes()
     {

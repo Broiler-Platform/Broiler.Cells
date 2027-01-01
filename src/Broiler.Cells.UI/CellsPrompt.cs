@@ -156,6 +156,6 @@ internal static class CellsPrompt
             return base.OnInput(input);
         }
 
-        protected override UiSemanticNode GetSemanticNodeCore() => base.GetSemanticNodeCore() with { Role = UiSemanticRole.Group };
+        protected override UiSemanticNode GetSemanticNodeCore() => base.GetSemanticNodeCore().As(UiSemanticRole.Group);
     }
 }

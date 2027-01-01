@@ -105,6 +105,10 @@ internal static class CellsKeys
             new StandardFocusScope(session).MoveFocus(1, dialog);
     }
 
+    /// <summary>Describes a container. An element of the toolkit does not say that it is enabled, and a screen reader then calls it unavailable.</summary>
+    public static UiSemanticNode As(this UiSemanticNode node, UiSemanticRole role) =>
+        node with { Role = role, State = node.State | UiSemanticState.Enabled };
+
     /// <summary>Whether the focus is on the element or on something in it.</summary>
     public static bool ContainsFocus(this UiElement element)
     {

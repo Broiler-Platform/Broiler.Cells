@@ -273,5 +273,5 @@ public sealed class FindReplacePanel : UiElement
         list.PopClip();
     }
 
-    protected override UiSemanticNode GetSemanticNodeCore() => base.GetSemanticNodeCore() with { Role = UiSemanticRole.Dialog };
+    protected override UiSemanticNode GetSemanticNodeCore() => base.GetSemanticNodeCore().As(UiSemanticRole.Dialog);
 }

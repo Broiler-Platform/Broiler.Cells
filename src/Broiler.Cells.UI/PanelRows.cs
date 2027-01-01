@@ -186,7 +186,7 @@ internal sealed class PanelRows : UiElement
     }
 
     // The rows themselves are only a place to stand for the controls in them.
-    protected override UiSemanticNode GetSemanticNodeCore() => base.GetSemanticNodeCore() with { Role = UiSemanticRole.Group };
+    protected override UiSemanticNode GetSemanticNodeCore() => base.GetSemanticNodeCore().As(UiSemanticRole.Group);
 }
 
 /// <summary>Marks a control that decides its own height instead of taking one line.</summary>
@@ -219,5 +219,5 @@ internal sealed class PanelText : UiElement, IPanelFill
 
     protected override BSize MeasureCore(BSize availableSize) => new(availableSize.Width, _label.Measure(availableSize).Height);
     protected override void ArrangeCore(BRect finalRect) => _label.Arrange(finalRect);
-    protected override UiSemanticNode GetSemanticNodeCore() => base.GetSemanticNodeCore() with { Role = UiSemanticRole.Group };
+    protected override UiSemanticNode GetSemanticNodeCore() => base.GetSemanticNodeCore().As(UiSemanticRole.Group);
 }

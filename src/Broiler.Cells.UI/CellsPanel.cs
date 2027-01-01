@@ -302,5 +302,5 @@ public abstract class CellsPanel : UiElement
         return base.OnInput(input);
     }
 
-    protected override UiSemanticNode GetSemanticNodeCore() => base.GetSemanticNodeCore() with { Role = UiSemanticRole.Dialog };
+    protected override UiSemanticNode GetSemanticNodeCore() => base.GetSemanticNodeCore().As(UiSemanticRole.Dialog);
 }

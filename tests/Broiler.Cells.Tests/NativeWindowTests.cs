@@ -79,6 +79,20 @@ public sealed class NativeWindowTests
     });
 
     [Fact(Skip = Reason, SkipUnless = nameof(IsWindows))]
+    public Task SigningOutWaitsForUnsavedWork() => NativeStage.Run(stage =>
+    {
+        const uint queryEndSession = 0x0011;
+        Assert.Equal(1, NativeStage.SendMessage(stage.Main, queryEndSession, 0, 0));
+        stage.Settle();
+        Assert.True(stage.IsBackInMain);
+
+        stage.Type("draft");
+        Assert.Equal(0, NativeStage.SendMessage(stage.Main, queryEndSession, 0, 0));
+        stage.Settle();
+        stage.Dialog(Question);
+    });
+
+    [Fact(Skip = Reason, SkipUnless = nameof(IsWindows))]
     public Task DiscardEndsTheProgram() => NativeStage.Run(stage =>
     {
         stage.Type("draft");

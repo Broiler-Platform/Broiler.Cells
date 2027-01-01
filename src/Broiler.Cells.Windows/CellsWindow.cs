@@ -201,7 +201,7 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
     {
         // The message can arrive while Windows still handles a click on the title bar. A question that opens in the middle
         // of that is not drawn until the next input, so it waits until the click is over.
-        _closeGuard = new CellsWindowCloseGuard(NativeHandle, () => PostToUiThread(RequestClose));
+        _closeGuard = new CellsWindowCloseGuard(NativeHandle, () => PostToUiThread(RequestClose), () => _view.HasUnsavedWork);
         _clipboard = new WindowsClipboard(NativeHandle);
         _inputBridge = new WindowsInputBridge(NativeHandle, RenderNativeHandle, _session,
             scaleProvider: () => DpiScale, invalidateAction: Invalidate);

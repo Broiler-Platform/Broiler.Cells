@@ -139,8 +139,7 @@ public partial class CellsView
         _address.AccessibleName = "Selection: " + summary;
 
         // The sheet is one element for a screen reader, so moving through it has to be said.
-        string content = _cellControl.SelectedCell is { } cell && !summary.Contains(':') ? _cellControl.Sheet[cell] : string.Empty;
-        Session?.AnnounceStatus(grid, summary.Contains(':') ? summary : $"{AddressText} {(content.Length == 0 ? "empty" : content)}");
+        Session?.AnnounceStatus(grid, summary.Contains(':') ? summary : grid.ActiveCellText);
         Invalidate(UiInvalidationKind.Measure | UiInvalidationKind.Arrange | UiInvalidationKind.Render);
     }
 

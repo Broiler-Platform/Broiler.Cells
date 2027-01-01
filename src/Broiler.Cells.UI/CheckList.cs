@@ -200,6 +200,6 @@ internal sealed class CheckList : UiElement, IPanelFill
         var children = Enumerable.Range(_first, Math.Max(0, count)).Select(i => new UiSemanticNode(UiSemanticRole.CheckBox, _items[i].Text, ItemBounds(i),
             UiSemanticState.Visible | UiSemanticState.Enabled | (_items[i].IsChecked ? UiSemanticState.Checked : UiSemanticState.None)
             | (i == _active && Session?.FocusedElement == this ? UiSemanticState.Selected : UiSemanticState.None), [])).ToArray();
-        return base.GetSemanticNodeCore() with { Role = UiSemanticRole.ListView, Children = children };
+        return base.GetSemanticNodeCore().As(UiSemanticRole.ListView) with { Children = children };
     }
 }

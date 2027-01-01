@@ -2572,8 +2572,14 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
     protected override UiSemanticNode GetSemanticNodeCore() => base.GetSemanticNodeCore() with
     {
         Role = UiSemanticRole.Group,
-        State = UiSemanticState.Visible | UiSemanticState.Enabled | (_isEditingEnabled ? UiSemanticState.None : UiSemanticState.ReadOnly)
+        State = UiSemanticState.Visible | UiSemanticState.Enabled | (_isEditingEnabled ? UiSemanticState.None : UiSemanticState.ReadOnly),
+
+        // The focus is on the sheet as a whole, so a screen reader that comes back to it learns here which cell is active.
+        Description = ActiveCellText,
     };
+
+    /// <summary>The address and the content of the active cell, as a screen reader should say it.</summary>
+    public string ActiveCellText => SelectedCell is { } cell ? $"{cell.ToAddress()} {(Sheet[cell].Length == 0 ? "empty" : Sheet[cell])}" : string.Empty;
 
 
     private void UpdateSemanticCells()
