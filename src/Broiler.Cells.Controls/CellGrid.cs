@@ -42,6 +42,8 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
 
     private bool _isEditingEnabled;
     private bool _isEditing;
+    private bool _preparingEditor;
+    private object? _gesture;
     private int _editingRow;
     private int _editingCol;
 
@@ -99,20 +101,13 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
     public CellGrid(SheetModel sheet, bool isEditingEnabled = true)
     {
         _sheet = sheet ?? throw new ArgumentNullException(nameof(sheet));
-        _sheet.ConditionalFormatsChanged += InvalidateRender;
-        _sheet.DataValidationsChanged += InvalidateRender;
-        _sheet.RowVisibilityChanged += OnRowVisibilityChanged;
-        _sheet.ColumnVisibilityChanged += OnColumnVisibilityChanged;
-        _sheet.AutoFilterChanged += InvalidateRender;
-        _sheet.SplitChanged += OnSplitChanged;
+        Observe(_sheet);
         _isEditingEnabled = isEditingEnabled;
         Focusable = isEditingEnabled;
         AccessibleName = isEditingEnabled ? "Sheet" : "Read-only sheet";
 
-        _columnWidths = new double[sheet.ColumnCount];
-        Array.Fill(_columnWidths, DefaultCellWidth);
-        _rowHeights = new double[sheet.RowCount];
-        Array.Fill(_rowHeights, DefaultCellHeight);
+        _columnWidths = ReadColumnWidths(sheet);
+        _rowHeights = ReadRowHeights(sheet);
         _columnOffsets = new double[sheet.ColumnCount + 1];
         _rowOffsets = new double[sheet.RowCount + 1];
         RecalculateColumnOffsets();
@@ -129,6 +124,7 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
             Font = _font,
         };
         _editor.Submitted += OnEditorSubmitted;
+        _editor.TextChanged += (_, _) => { if (!_preparingEditor) DraftChanged?.Invoke(this, EventArgs.Empty); };
         AddChild(_editor);
 
         UpdateSemanticCells();
@@ -136,6 +132,126 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
 
     private SheetModel _sheet;
     public SheetModel Sheet => _sheet;
+
+    private void Observe(SheetModel sheet)
+    {
+        sheet.Changed += OnSheetContentChanged;
+        sheet.SizesChanged += OnSizesChanged;
+        sheet.ConditionalFormatsChanged += InvalidateRender;
+        sheet.DataValidationsChanged += InvalidateRender;
+        sheet.RowVisibilityChanged += OnRowVisibilityChanged;
+        sheet.ColumnVisibilityChanged += OnColumnVisibilityChanged;
+        sheet.AutoFilterChanged += InvalidateRender;
+        sheet.SplitChanged += OnSplitChanged;
+    }
+
+    private void StopObserving(SheetModel sheet)
+    {
+        sheet.Changed -= OnSheetContentChanged;
+        sheet.SizesChanged -= OnSizesChanged;
+        sheet.ConditionalFormatsChanged -= InvalidateRender;
+        sheet.DataValidationsChanged -= InvalidateRender;
+        sheet.RowVisibilityChanged -= OnRowVisibilityChanged;
+        sheet.ColumnVisibilityChanged -= OnColumnVisibilityChanged;
+        sheet.AutoFilterChanged -= InvalidateRender;
+        sheet.SplitChanged -= OnSplitChanged;
+    }
+
+    /// <summary>
+    /// Raised after cells changed, whoever changed them: typing, a command, a sort, undo or another window. Anything
+    /// that shows a copy of a cell has to read it again.
+    /// </summary>
+    public event EventHandler? ContentChanged;
+
+    private void OnSheetContentChanged(object? sender, EventArgs args)
+    {
+        foreach (var (position, element) in _semanticCells)
+            element.UpdateValue(Sheet[position]);
+        Invalidate(UiInvalidationKind.Render | UiInvalidationKind.Semantic);
+        ContentChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Runs one undoable operation and remembers the selection on both sides of it. Operations that share a
+    /// <paramref name="gesture"/>, such as the steps of one drag, are undone together.
+    /// </summary>
+    public void Change(string label, Action operation, object? gesture = null)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        using var change = Sheet.BeginChange(label, gesture);
+        change.SelectionBefore = CaptureSelection();
+        operation();
+        change.SelectionAfter = CaptureSelection();
+    }
+
+    /// <summary>Describes the current selection, or returns null for a sheet outside a workbook.</summary>
+    public WorksheetSelection? CaptureSelection() => Sheet.WorksheetId is not { } id ? null : new WorksheetSelection(
+        id, SelectedCell, _cellSelectionAnchor, _selectedRows.Count > 0 ? SelectedRows : null, _selectedColumns.Count > 0 ? SelectedColumns : null);
+
+    /// <summary>Selects what <see cref="CaptureSelection"/> described, as far as it exists on this sheet.</summary>
+    public void RestoreSelection(WorksheetSelection selection)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+        bool columns = selection.Columns is { Count: > 0 };
+        if ((columns ? selection.Columns : selection.Rows) is { Count: > 0 } headers)
+        {
+            bool first = true;
+            foreach (int index in headers.Where(i => i >= 0 && i < (columns ? Sheet.ColumnCount : Sheet.RowCount)))
+            {
+                SelectHeader(index, columns, extend: false, toggle: !first);
+                first = false;
+            }
+        }
+        else if (selection.Active is { } active)
+        {
+            SelectCell(selection.Anchor ?? active);
+            if (selection.Anchor is { } anchor && anchor != active)
+                SelectCell(active, extend: true);
+        }
+    }
+
+    private const double PointsPerUnit = 72.0 / 96.0;
+
+    private static double ToDisplay(double? points, double defaultSize, double minimum, double maximum) =>
+        points is > 0 ? Math.Clamp(points.Value / PointsPerUnit, minimum, maximum) : defaultSize;
+
+    private static double[] ReadColumnWidths(SheetModel sheet)
+    {
+        var widths = new double[sheet.ColumnCount];
+        for (int column = 0; column < widths.Length; column++)
+            widths[column] = ToDisplay(sheet.GetColumnWidth(column), DefaultCellWidth, MinCellWidth, MaxCellWidth);
+        return widths;
+    }
+
+    private static double[] ReadRowHeights(SheetModel sheet)
+    {
+        var heights = new double[sheet.RowCount];
+        for (int row = 0; row < heights.Length; row++)
+            heights[row] = ToDisplay(sheet.GetRowHeight(row), DefaultCellHeight, MinCellHeight, MaxCellHeight);
+        return heights;
+    }
+
+    // The sheet owns the sizes, in points, so that they are saved and can be undone. The grid shows a copy.
+    private void OnSizesChanged()
+    {
+        var (oldWidths, oldHeights) = (_columnWidths, _rowHeights);
+        _columnWidths = ReadColumnWidths(Sheet);
+        _rowHeights = ReadRowHeights(Sheet);
+        RecalculateColumnOffsets();
+        RecalculateRowOffsets();
+        Invalidate(UiInvalidationKind.Measure | UiInvalidationKind.Arrange | UiInvalidationKind.Render);
+        for (int column = 0; column < _columnWidths.Length; column++)
+        {
+            if (oldWidths[column] != _columnWidths[column])
+                ColumnResized?.Invoke(this, new ColumnResizedEventArgs(column, oldWidths[column], _columnWidths[column]));
+        }
+
+        for (int row = 0; row < _rowHeights.Length; row++)
+        {
+            if (oldHeights[row] != _rowHeights[row])
+                RowResized?.Invoke(this, new RowResizedEventArgs(row, oldHeights[row], _rowHeights[row]));
+        }
+    }
     public double TotalWidth => _columnOffsets[Sheet.ColumnCount];
     public double TotalHeight => _rowOffsets[Sheet.RowCount];
     public BSize SheetSize => new(TotalWidth + 1, TotalHeight + 1);
@@ -246,21 +362,18 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         return _columnWidths[column];
     }
 
-    public void SetColumnWidth(int column, double width)
+    public void SetColumnWidth(int column, double width) => SetColumnWidth(column, width, gesture: null);
+
+    internal void SetColumnWidth(int column, double width, object? gesture)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(column);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(column, Sheet.ColumnCount);
 
         width = Math.Clamp(width, MinCellWidth, MaxCellWidth);
-        double oldWidth = _columnWidths[column];
-        if (Math.Abs(oldWidth - width) < 0.001)
+        if (Math.Abs(_columnWidths[column] - width) < 0.001)
             return;
 
-        _columnWidths[column] = width;
-        RecalculateColumnOffsets();
-
-        Invalidate(UiInvalidationKind.Measure | UiInvalidationKind.Arrange | UiInvalidationKind.Render);
-        ColumnResized?.Invoke(this, new ColumnResizedEventArgs(column, oldWidth, width));
+        Change("Column width", () => Sheet.SetColumnWidth(column, width * PointsPerUnit), gesture);
     }
 
     public double GetRowHeight(int row)
@@ -270,21 +383,18 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         return Sheet.IsRowHidden(row) ? 0 : _rowHeights[row];
     }
 
-    public void SetRowHeight(int row, double height)
+    public void SetRowHeight(int row, double height) => SetRowHeight(row, height, gesture: null);
+
+    internal void SetRowHeight(int row, double height, object? gesture)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(row);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(row, Sheet.RowCount);
 
         height = Math.Clamp(height, MinCellHeight, MaxCellHeight);
-        double oldHeight = _rowHeights[row];
-        if (Math.Abs(oldHeight - height) < 0.001)
+        if (Math.Abs(_rowHeights[row] - height) < 0.001)
             return;
 
-        _rowHeights[row] = height;
-        RecalculateRowOffsets();
-
-        Invalidate(UiInvalidationKind.Measure | UiInvalidationKind.Arrange | UiInvalidationKind.Render);
-        RowResized?.Invoke(this, new RowResizedEventArgs(row, oldHeight, height));
+        Change("Row height", () => Sheet.SetRowHeight(row, height * PointsPerUnit), gesture);
     }
 
     public double GetColumnOffset(int column)
@@ -526,45 +636,22 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         _isDraggingSplitter = false;
         _draggingSplitterKind = SplitterKind.None;
         _cellSelectionAnchor = null;
-        if (_isEditing)
-            CancelEdit();
+        EndEditing();
 
         bool sameDimensions = _sheet.RowCount == sheet.RowCount && _sheet.ColumnCount == sheet.ColumnCount;
-        bool colCountChanged = _sheet.ColumnCount != sheet.ColumnCount;
-        bool rowCountChanged = _sheet.RowCount != sheet.RowCount;
 
         if (!ReferenceEquals(_sheet, sheet))
         {
-            _sheet.ConditionalFormatsChanged -= InvalidateRender;
-            _sheet.DataValidationsChanged -= InvalidateRender;
-            _sheet.RowVisibilityChanged -= OnRowVisibilityChanged;
-            _sheet.ColumnVisibilityChanged -= OnColumnVisibilityChanged;
-            _sheet.AutoFilterChanged -= InvalidateRender;
-            _sheet.SplitChanged -= OnSplitChanged;
-
+            StopObserving(_sheet);
             _sheet = sheet;
-            _sheet.ConditionalFormatsChanged += InvalidateRender;
-            _sheet.DataValidationsChanged += InvalidateRender;
-            _sheet.RowVisibilityChanged += OnRowVisibilityChanged;
-            _sheet.ColumnVisibilityChanged += OnColumnVisibilityChanged;
-            _sheet.AutoFilterChanged += InvalidateRender;
-            _sheet.SplitChanged += OnSplitChanged;
+            Observe(_sheet);
         }
 
-        if (colCountChanged)
-        {
-            _columnWidths = new double[sheet.ColumnCount];
-            Array.Fill(_columnWidths, DefaultCellWidth);
-            _columnOffsets = new double[sheet.ColumnCount + 1];
-        }
-
-        if (rowCountChanged)
-        {
-            _rowHeights = new double[sheet.RowCount];
-            Array.Fill(_rowHeights, DefaultCellHeight);
-            _rowOffsets = new double[sheet.RowCount + 1];
-        }
-
+        // Sizes belong to the sheet. Two sheets with the same number of columns still have their own widths.
+        _columnWidths = ReadColumnWidths(sheet);
+        _rowHeights = ReadRowHeights(sheet);
+        _columnOffsets = new double[sheet.ColumnCount + 1];
+        _rowOffsets = new double[sheet.RowCount + 1];
         RecalculateColumnOffsets();
         RecalculateRowOffsets();
 
@@ -620,8 +707,9 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
             _selectedRows.Count == 0 && _selectedColumns.Count == 0)
             return;
 
-        if (_isEditing)
-            CommitEdit();
+        // A draft that is refused stays where it was typed, and so does the selection.
+        if (!CommitEdit())
+            return;
         var oldPos = SelectedCell;
         _selectedRows.Clear();
         _selectedColumns.Clear();
@@ -653,9 +741,9 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         if (!IsEditingEnabled)
             return;
         EndCellSelectionDrag();
+        if (!CommitEdit())
+            return;
         _cellSelectionAnchor = null;
-        if (_isEditing)
-            CommitEdit();
 
         var selected = column ? _selectedColumns : _selectedRows;
         var other = column ? _selectedRows : _selectedColumns;
@@ -695,8 +783,8 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         if (!IsEditingEnabled)
             return;
         EndCellSelectionDrag();
-        if (_isEditing)
-            CommitEdit();
+        if (!CommitEdit())
+            return;
         _selectedColumns.Clear();
         _selectedRows.Clear();
         _cellSelectionAnchor = new CellPosition(0, 0);
@@ -714,19 +802,53 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         SelectionChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>Raised when a draft starts, its text changes or it ends.</summary>
+    public event EventHandler? DraftChanged;
+
+    /// <summary>The text being typed into the active cell, or null when nothing is being edited.</summary>
+    public string? Draft => _isEditing ? _editor.Text : null;
+
     public void StartEditing(string initialText)
     {
-        if (!IsEditingEnabled || SelectedCell is null)
+        if (!OpenEditor(initialText))
             return;
 
+        Session?.SetFocus(_editor);
+    }
+
+    /// <summary>
+    /// Edits the active cell from elsewhere, such as the formula bar. There is one draft, whichever editor it is typed
+    /// in, and the focus stays where it is.
+    /// </summary>
+    /// <returns>False when there is no cell to edit.</returns>
+    public bool SetDraft(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (!_isEditing)
+            return OpenEditor(text);
+        if (_editor.Text != text)
+            _editor.Text = text;
+        return true;
+    }
+
+    private bool OpenEditor(string initialText)
+    {
+        if (!IsEditingEnabled || SelectedCell is not { } cell)
+            return false;
+
         EndCellSelectionDrag();
-        _editingRow = SelectedCell.Value.Row;
-        _editingCol = SelectedCell.Value.Column;
+        _editingRow = cell.Row;
+        _editingCol = cell.Column;
+
+        // The text box remembers what was typed into other cells. Its own undo must not bring that back here.
+        _preparingEditor = true;
+        while (_editor.Undo()) { }
+        _editor.Text = initialText;
+        _preparingEditor = false;
         _isEditing = true;
 
         MoveChildToFront(_editor);
-
-        _editor.Text = initialText;
+        _editor.AccessibleName = $"Cell {cell.ToAddress()}";
         _editor.SetSelection(initialText.Length, 0);
         _editor.Visibility = UiVisibility.Visible;
         BRect editBounds = CellBounds(_editingRow, _editingCol);
@@ -736,20 +858,38 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
             editBounds = new BRect(editBounds.X, editBounds.Y, Math.Max(0, editBounds.Width - btnW), editBounds.Height);
         }
         _editor.Arrange(editBounds);
-
-        Session?.SetFocus(_editor);
         InvalidateRender();
+        DraftChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
+    private void EndEditing()
+    {
+        if (!_isEditing)
+            return;
+
+        _isEditing = false;
+        _editor.Visibility = UiVisibility.Collapsed;
+        _editor.Arrange(BRect.Empty);
+        MoveChildToBack(_editor);
+        InvalidateRender();
+        DraftChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public CellEntryMode EntryMode { get; set; } = CellEntryMode.Auto;
     public string? LastInputError { get; private set; }
     public event EventHandler<string>? InputRejected;
 
-    private bool ApplyInput(int row, int column, string text, bool force = false)
+    /// <summary>
+    /// Raised when a typed expression such as <c>=A1+1</c> was kept as text, because the entry mode does not calculate.
+    /// </summary>
+    public event EventHandler<CellPosition>? ExpressionKeptAsText;
+
+    private bool ApplyInput(int row, int column, string text, CellEntryMode mode, bool force = false)
     {
         try
         {
-            Sheet.SetInput(row, column, text, EntryMode, force);
+            Sheet.SetInput(row, column, text, mode, force);
             LastInputError = null;
             return true;
         }
@@ -761,45 +901,60 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         }
     }
 
-    public void CommitEdit()
+    // Changing a formula in Auto mode changes the formula. Only a new expression needs the explicit choice.
+    private CellEntryMode ModeFor(int row, int column, string text) =>
+        EntryMode == CellEntryMode.Auto && IsExpression(text) && Sheet.GetContent(row, column).Formula is not null
+            ? CellEntryMode.Formula
+            : EntryMode;
+
+    private static bool IsExpression(string text) => text.Length > 1 && text[0] == '=';
+
+    /// <summary>Writes the draft to its cell.</summary>
+    /// <returns>
+    /// Whether nothing is left to commit. False means that the draft was refused: it stays open with its text, and
+    /// <see cref="LastInputError"/> says why.
+    /// </returns>
+    public bool CommitEdit()
     {
         if (!_isEditing)
-            return;
+            return true;
 
         int row = _editingRow;
         int col = _editingCol;
         string oldValue = Sheet[row, col];
-        string newValue = _editor.Text;
+        string newText = _editor.Text;
+        bool changed = newText != Sheet.GetEditText(row, col);
+        bool offerCalculation = false;
 
-        var validationResult = DataValidationEngine.Validate(Sheet, row, col, newValue);
-        if (!validationResult.IsValid)
+        if (changed)
         {
-            ValidationFailed?.Invoke(row, col, validationResult);
-            if (validationResult.ErrorStyle == DataValidationErrorStyle.Stop)
+            var validationResult = DataValidationEngine.Validate(Sheet, row, col, newText);
+            if (!validationResult.IsValid)
             {
-                LastInputError = validationResult.ErrorMessage;
-                return;
+                ValidationFailed?.Invoke(row, col, validationResult);
+                if (validationResult.ErrorStyle == DataValidationErrorStyle.Stop)
+                {
+                    LastInputError = validationResult.ErrorMessage;
+                    return false;
+                }
             }
+
+            bool applied = false;
+            var mode = ModeFor(row, col, newText);
+            Change($"Edit {new CellPosition(row, col).ToAddress()}", () => applied = ApplyInput(row, col, newText, mode));
+            if (!applied)
+                return false;
+            offerCalculation = mode == CellEntryMode.Auto && IsExpression(newText);
         }
 
-        if (newValue.Contains('\n'))
-            Sheet.SetCellWrapText(row, col, true);
-
-        if (newValue != Sheet.GetEditText(row, col) && !ApplyInput(row, col, newValue)) return;
         LastInputError = null;
-        _isEditing = false;
-        _editor.Visibility = UiVisibility.Collapsed;
-        _editor.Arrange(BRect.Empty);
-        MoveChildToBack(_editor);
-
-        newValue = Sheet[row, col];
-        if (_semanticCells.TryGetValue(new CellPosition(row, col), out var semCellCommit))
-            semCellCommit.UpdateValue(newValue);
-
+        EndEditing();
+        string newValue = Sheet[row, col];
         CellCommitted?.Invoke(this, new CellCommittedEventArgs(new CellPosition(row, col), oldValue, newValue));
-
         Session?.SetFocus(this);
-        InvalidateRender();
+        if (offerCalculation)
+            ExpressionKeptAsText?.Invoke(this, new CellPosition(row, col));
+        return true;
     }
 
     public void SetCellValue(CellPosition position, string value, bool force = false)
@@ -812,6 +967,10 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(col, Sheet.ColumnCount);
 
         value ??= string.Empty;
+
+        // The value replaces whatever was being typed into the same cell.
+        if (_isEditing && _editingRow == row && _editingCol == col)
+            EndEditing();
         string oldValue = Sheet[row, col];
         if (!force && Sheet.GetEditText(row, col) == value)
             return;
@@ -830,17 +989,94 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
             }
         }
 
-        if (_isEditing && _editingRow == row && _editingCol == col)
-        {
-            _editor.Text = value;
-        }
+        bool applied = false;
+        Change($"Edit {position.ToAddress()}", () => applied = ApplyInput(row, col, value, ModeFor(row, col, value), force));
+        if (applied)
+            CellCommitted?.Invoke(this, new CellCommittedEventArgs(position, oldValue, Sheet[row, col]));
+    }
 
-        if (!ApplyInput(row, col, value, force)) return;
-        value = Sheet[row, col];
-        if (_semanticCells.TryGetValue(position, out var semCellSet))
-            semCellSet.UpdateValue(value);
-        CellCommitted?.Invoke(this, new CellCommittedEventArgs(position, oldValue, value));
-        InvalidateRender();
+    /// <summary>
+    /// Writes many cells as one operation, such as a paste. Cells that refuse their text keep what they had, and the
+    /// first reason is reported once.
+    /// </summary>
+    /// <returns>How many cells refused their text.</returns>
+    public int SetCells(string label, IEnumerable<(CellPosition Position, string Text)> cells)
+    {
+        ArgumentNullException.ThrowIfNull(cells);
+        int refused = 0;
+        string? firstError = null;
+        (CellPosition Position, ValidationResult Result)? firstFailure = null;
+        EndEditing();
+
+        // Read what is there before writing anything, so that formulas are calculated once and not once per cell.
+        var targets = cells
+            .Where(c => c.Position.Row >= 0 && c.Position.Row < Sheet.RowCount && c.Position.Column >= 0 && c.Position.Column < Sheet.ColumnCount
+                && Sheet.GetEditText(c.Position.Row, c.Position.Column) != c.Text)
+            .Select(c => (c.Position, c.Text, OldValue: Sheet[c.Position])).ToArray();
+        var written = new List<(CellPosition Position, string OldValue)>(targets.Length);
+        Change(label, () =>
+        {
+            foreach (var (position, text, oldValue) in targets)
+            {
+                var validation = DataValidationEngine.Validate(Sheet, position.Row, position.Column, text);
+                if (!validation.IsValid)
+                {
+                    firstFailure ??= (position, validation);
+                    if (validation.ErrorStyle == DataValidationErrorStyle.Stop)
+                    {
+                        refused++;
+                        continue;
+                    }
+                }
+
+                try
+                {
+                    // In Formula mode a table still contains headings and plain numbers.
+                    var mode = EntryMode == CellEntryMode.Formula && !IsExpression(text) ? CellEntryMode.Auto : EntryMode;
+                    Sheet.SetInput(position.Row, position.Column, text, mode);
+                    written.Add((position, oldValue));
+                }
+                catch (Exception error) when (error is FormatException or ArgumentException)
+                {
+                    refused++;
+                    firstError ??= error.Message;
+                }
+            }
+        });
+
+        RaiseCommitted(written);
+        LastInputError = refused == 0 ? null : firstError ?? firstFailure?.Result.ErrorMessage;
+        if (firstFailure is { } failure)
+            ValidationFailed?.Invoke(failure.Position.Row, failure.Position.Column, failure.Result);
+        else if (firstError is not null)
+            InputRejected?.Invoke(this, firstError);
+        return refused;
+    }
+
+    /// <summary>Empties the selected cells as one operation. Formats, notes and rules stay.</summary>
+    /// <returns>Whether any cell had something to clear.</returns>
+    public bool ClearSelection(string label = "Clear")
+    {
+        EndEditing();
+        var cells = Sheet.PopulatedPositions
+            .Where(p => IsCellSelected(p.Row, p.Column) && Sheet.GetEditText(p.Row, p.Column).Length > 0)
+            .OrderBy(p => p.Row).ThenBy(p => p.Column).Select(p => (Position: p, OldValue: Sheet[p])).ToArray();
+        if (cells.Length == 0)
+            return false;
+
+        Change(label, () =>
+        {
+            foreach (var (position, _) in cells)
+                Sheet.SetInput(position.Row, position.Column, string.Empty);
+        });
+        RaiseCommitted(cells);
+        return true;
+    }
+
+    private void RaiseCommitted(IReadOnlyList<(CellPosition Position, string OldValue)> cells)
+    {
+        foreach (var (position, oldValue) in cells)
+            CellCommitted?.Invoke(this, new CellCommittedEventArgs(position, oldValue, Sheet[position]));
     }
 
     public void RefreshCellDisplay(CellPosition position)
@@ -850,34 +1086,15 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         Invalidate(UiInvalidationKind.Render | UiInvalidationKind.Semantic);
     }
 
+    /// <summary>Drops the draft. The cell and every editor show what was there before.</summary>
     public void CancelEdit()
     {
         LastInputError = null;
         if (!_isEditing)
             return;
 
-        _isEditing = false;
-        _editor.Visibility = UiVisibility.Collapsed;
-        _editor.Arrange(BRect.Empty);
-        MoveChildToBack(_editor);
-        _editor.Text = Sheet.GetEditText(_editingRow, _editingCol);
-        LastInputError = null;
-
+        EndEditing();
         Session?.SetFocus(this);
-        InvalidateRender();
-    }
-
-    private void ClearCell(int row, int column)
-    {
-        string oldValue = Sheet[row, column];
-        if (oldValue.Length == 0)
-            return;
-
-        Sheet[row, column] = string.Empty;
-        if (_semanticCells.TryGetValue(new CellPosition(row, column), out var semCellClr))
-            semCellClr.UpdateValue(string.Empty);
-        CellCommitted?.Invoke(this, new CellCommittedEventArgs(new CellPosition(row, column), oldValue, string.Empty));
-        InvalidateRender();
     }
 
     private void OnEditorSubmitted(object? sender, UiEditSubmittedEventArgs e) => CommitEdit();
@@ -1503,18 +1720,13 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         {
             if (_isDraggingSplitter)
             {
-                if (_draggingSplitterKind is SplitterKind.Horizontal or SplitterKind.Both)
+                Change("Move split", () =>
                 {
-                    double localY = Math.Max(0, input.Position.Y - Bounds.Y);
-                    int newRow = GetRowAtOffset(localY);
-                    Sheet.SplitRows = newRow;
-                }
-                if (_draggingSplitterKind is SplitterKind.Vertical or SplitterKind.Both)
-                {
-                    double localX = Math.Max(0, input.Position.X - Bounds.X);
-                    int newCol = GetColumnAtOffset(localX);
-                    Sheet.SplitColumns = newCol;
-                }
+                    if (_draggingSplitterKind is SplitterKind.Horizontal or SplitterKind.Both)
+                        Sheet.SplitRows = GetRowAtOffset(Math.Max(0, input.Position.Y - Bounds.Y));
+                    if (_draggingSplitterKind is SplitterKind.Vertical or SplitterKind.Both)
+                        Sheet.SplitColumns = GetColumnAtOffset(Math.Max(0, input.Position.X - Bounds.X));
+                }, _gesture);
                 var dragCursor = _draggingSplitterKind switch
                 {
                     SplitterKind.Both => UiCursorShape.Move,
@@ -1645,6 +1857,7 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
 
                 _isDraggingSplitter = true;
                 _draggingSplitterKind = hitSplitter;
+                _gesture = new object();
                 Session?.CaptureInput(this);
                 InvalidateRender();
                 return true;
@@ -1676,15 +1889,7 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
                         var srcRange = new CellRangeAddress(new CellAddress(sel.StartRow, sel.StartCol), new CellAddress(sel.EndRow, sel.EndCol));
                         if (IsFillHandleDoubleClick(input.Position))
                         {
-                            if (AutoFillEngine.QuickFillDown(Sheet, srcRange) is { } targetRange)
-                            {
-                                _selectedRows.Clear();
-                                _selectedColumns.Clear();
-                                _cellSelectionAnchor = new CellPosition(targetRange.StartRow, targetRange.StartCol);
-                                SelectCell(new CellPosition(targetRange.EndRow, targetRange.EndCol), extend: true);
-                                AutoFillCompleted?.Invoke(srcRange, targetRange);
-                                InvalidateRender();
-                            }
+                            QuickFillDown();
                             return true;
                         }
 
@@ -1713,8 +1918,8 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
                 BRect btnBounds = GetDropdownButtonBounds(cellBounds);
                 if (btnBounds.Contains(input.Position))
                 {
-                    if (_isEditing && SelectedCell != clicked)
-                        CommitEdit();
+                    if (SelectedCell != clicked && !CommitEdit())
+                        return true;
                     SelectCell(clicked);
                     Session?.SetFocus(this);
                     OpenDropdownRequested?.Invoke(row, col, dv, btnBounds);
@@ -1724,9 +1929,8 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
 
             if (_isEditing)
             {
-                if (clicked == SelectedCell)
+                if (clicked == SelectedCell || !CommitEdit())
                     return true;
-                CommitEdit();
                 _hasClicked = false;
             }
 
@@ -1769,15 +1973,8 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
                 if (_fillSourceRange is { } src && _fillTargetRange is { } dst &&
                     (dst.EndRow > src.EndRow || dst.EndCol > src.EndCol || dst.StartRow < src.StartRow || dst.StartCol < src.StartCol))
                 {
-                    bool filled = AutoFillEngine.Fill(Sheet, src, dst, AutoFillMode.Default);
-                    if (filled)
-                    {
-                        _selectedRows.Clear();
-                        _selectedColumns.Clear();
-                        _cellSelectionAnchor = new CellPosition(dst.StartRow, dst.StartCol);
-                        SelectCell(new CellPosition(dst.EndRow, dst.EndCol), extend: true);
+                    if (Fill(src, dst, selectTarget: true))
                         AutoFillCompleted?.Invoke(src, dst);
-                    }
                 }
                 _fillSourceRange = null;
                 _fillTargetRange = null;
@@ -1926,6 +2123,13 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
                 return true;
             }
 
+            if (IsKey(input, 0x09, "Tab"))
+            {
+                if (CommitEdit())
+                    Navigate(0, input.KeyModifiers.HasFlag(KeyboardModifierState.Shift) ? -1 : 1);
+                return true;
+            }
+
             return false;
         }
 
@@ -1941,15 +2145,18 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
 
         if (IsKey(input, 0x2E, "Delete"))
         {
-            if (SelectedCell is not null)
-            {
-                for (int row = 0; row < Sheet.RowCount; row++)
-                    for (int column = 0; column < Sheet.ColumnCount; column++)
-                        if (IsCellSelected(row, column))
-                            ClearCell(row, column);
-                return true;
-            }
-            return false;
+            if (SelectedCell is null)
+                return false;
+            ClearSelection();
+            return true;
+        }
+
+        // Tab walks through cells, as in any spreadsheet. F6 leaves the grid.
+        if (IsKey(input, 0x09, "Tab") && SelectedCell is not null
+            && !input.KeyModifiers.HasFlag(KeyboardModifierState.Control) && !input.KeyModifiers.HasFlag(KeyboardModifierState.Alt))
+        {
+            Navigate(0, input.KeyModifiers.HasFlag(KeyboardModifierState.Shift) ? -1 : 1);
+            return true;
         }
 
         if (IsKey(input, 0x25, "Left"))
@@ -2177,92 +2384,69 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         return false;
     }
 
-    public bool FillDown()
+    /// <summary>Fills as one operation, optionally selecting the filled range as part of it.</summary>
+    private bool Fill(CellRangeAddress source, CellRangeAddress target, AutoFillMode mode = AutoFillMode.Default, bool selectTarget = false)
     {
-        if (GetSelectedRange() is not { } sel) return false;
-        var range = new CellRangeAddress(new CellAddress(sel.StartRow, sel.StartCol), new CellAddress(sel.EndRow, sel.EndCol));
-        if (range.StartRow == range.EndRow)
+        if (!CommitEdit())
+            return false;
+
+        bool filled = false;
+        Change("Fill", () =>
         {
-            if (range.StartRow > 0)
-            {
-                var src = new CellRangeAddress(new CellAddress(range.StartRow - 1, range.StartCol), new CellAddress(range.StartRow - 1, range.EndCol));
-                if (AutoFillEngine.Fill(Sheet, src, range, AutoFillMode.Default))
-                {
-                    AutoFillCompleted?.Invoke(src, range);
-                    InvalidateRender();
-                    return true;
-                }
-            }
-        }
-        else
-        {
-            var src = new CellRangeAddress(new CellAddress(range.StartRow, range.StartCol), new CellAddress(range.StartRow, range.EndCol));
-            if (AutoFillEngine.Fill(Sheet, src, range, AutoFillMode.Default))
-            {
-                AutoFillCompleted?.Invoke(src, range);
-                InvalidateRender();
-                return true;
-            }
-        }
-        return false;
+            filled = AutoFillEngine.Fill(Sheet, source, target, mode);
+            if (filled && selectTarget)
+                SelectRange(target);
+        });
+        return filled;
     }
 
-    public bool FillRight()
+    private void SelectRange(CellRangeAddress range)
+    {
+        SelectCell(new CellPosition(range.StartRow, range.StartCol));
+        SelectCell(new CellPosition(range.EndRow, range.EndCol), extend: true);
+    }
+
+    public bool FillDown() => FillFromEdge(rows: true);
+
+    public bool FillRight() => FillFromEdge(rows: false);
+
+    private bool FillFromEdge(bool rows)
     {
         if (GetSelectedRange() is not { } sel) return false;
         var range = new CellRangeAddress(new CellAddress(sel.StartRow, sel.StartCol), new CellAddress(sel.EndRow, sel.EndCol));
-        if (range.StartCol == range.EndCol)
-        {
-            if (range.StartCol > 0)
-            {
-                var src = new CellRangeAddress(new CellAddress(range.StartRow, range.StartCol - 1), new CellAddress(range.EndRow, range.StartCol - 1));
-                if (AutoFillEngine.Fill(Sheet, src, range, AutoFillMode.Default))
-                {
-                    AutoFillCompleted?.Invoke(src, range);
-                    InvalidateRender();
-                    return true;
-                }
-            }
-        }
-        else
-        {
-            var src = new CellRangeAddress(new CellAddress(range.StartRow, range.StartCol), new CellAddress(range.EndRow, range.StartCol));
-            if (AutoFillEngine.Fill(Sheet, src, range, AutoFillMode.Default))
-            {
-                AutoFillCompleted?.Invoke(src, range);
-                InvalidateRender();
-                return true;
-            }
-        }
-        return false;
+
+        // A selection one row high is filled from the row above it, a larger one from its own first row. The same
+        // goes for columns.
+        bool isSingle = rows ? range.StartRow == range.EndRow : range.StartCol == range.EndCol;
+        int edge = (rows ? range.StartRow : range.StartCol) - (isSingle ? 1 : 0);
+        if (edge < 0) return false;
+        var source = rows
+            ? new CellRangeAddress(new CellAddress(edge, range.StartCol), new CellAddress(edge, range.EndCol))
+            : new CellRangeAddress(new CellAddress(range.StartRow, edge), new CellAddress(range.EndRow, edge));
+        return AutoFill(source, range);
     }
 
     public bool QuickFillDown()
     {
-        if (GetSelectedRange() is not { } sel) return false;
-        var srcRange = new CellRangeAddress(new CellAddress(sel.StartRow, sel.StartCol), new CellAddress(sel.EndRow, sel.EndCol));
-        if (AutoFillEngine.QuickFillDown(Sheet, srcRange) is { } targetRange)
+        if (GetSelectedRange() is not { } sel || !CommitEdit()) return false;
+        var source = new CellRangeAddress(new CellAddress(sel.StartRow, sel.StartCol), new CellAddress(sel.EndRow, sel.EndCol));
+        CellRangeAddress? filled = null;
+        Change("Fill", () =>
         {
-            _selectedRows.Clear();
-            _selectedColumns.Clear();
-            _cellSelectionAnchor = new CellPosition(targetRange.StartRow, targetRange.StartCol);
-            SelectCell(new CellPosition(targetRange.EndRow, targetRange.EndCol), extend: true);
-            AutoFillCompleted?.Invoke(srcRange, targetRange);
-            InvalidateRender();
-            return true;
-        }
-        return false;
+            filled = AutoFillEngine.QuickFillDown(Sheet, source);
+            if (filled is { } target)
+                SelectRange(target);
+        });
+        if (filled is not { } range) return false;
+        AutoFillCompleted?.Invoke(source, range);
+        return true;
     }
 
     public bool AutoFill(CellRangeAddress source, CellRangeAddress target, AutoFillMode mode = AutoFillMode.Default)
     {
-        if (AutoFillEngine.Fill(Sheet, source, target, mode))
-        {
-            AutoFillCompleted?.Invoke(source, target);
-            InvalidateRender();
-            return true;
-        }
-        return false;
+        if (!Fill(source, target, mode)) return false;
+        AutoFillCompleted?.Invoke(source, target);
+        return true;
     }
 
     public bool TryGetFilterButtonBounds(int row, int column, out BRect buttonRect, double xOffset = 0, double yOffset = 0)
@@ -2320,9 +2504,11 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
 
     public void ToggleAutoFilter()
     {
+        if (!CommitEdit())
+            return;
         if (Sheet.AutoFilter is not null)
         {
-            Sheet.RemoveAutoFilter();
+            Change("Remove filter", Sheet.RemoveAutoFilter);
         }
         else
         {
@@ -2337,19 +2523,21 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
                 var pos = SelectedCell ?? new CellPosition(0, 0);
                 range = Sheet.GetDataRegion(pos);
             }
-            Sheet.SetAutoFilter(range);
+            Change("Filter", () => Sheet.SetAutoFilter(range));
         }
     }
 
     public void QuickSort(int columnIndex, bool ascending)
     {
+        if (!CommitEdit())
+            return;
         var sel = GetSelectedRange();
         CellRangeAddress? range = null;
         if (sel is { } s && (s.EndRow > s.StartRow || s.EndCol > s.StartCol))
         {
             range = new CellRangeAddress(new CellAddress(s.StartRow, s.StartCol), new CellAddress(s.EndRow, s.EndCol));
         }
-        TableSortEngine.QuickSort(Sheet, range, columnIndex, ascending);
+        Change("Sort", () => TableSortEngine.QuickSort(Sheet, range, columnIndex, ascending));
     }
 
     private static bool IsKey(UiInputEvent input, int nativeKeyCode, string name) =>

@@ -199,7 +199,7 @@ public sealed class CellControl : UiElement, IStandardThemedControl
     public void SelectRow(int row, bool extend = false, bool toggle = false) => _grid.SelectRow(row, extend, toggle);
     public void SelectColumn(int column, bool extend = false, bool toggle = false) => _grid.SelectColumn(column, extend, toggle);
     public void StartEditing(string initialText) => _grid.StartEditing(initialText);
-    public void CommitEdit() => _grid.CommitEdit();
+    public bool CommitEdit() => _grid.CommitEdit();
     public void CancelEdit() => _grid.CancelEdit();
     public void SetCellValue(CellPosition position, string value) => _grid.SetCellValue(position, value);
     public void SetCellValue(int row, int column, string value) => _grid.SetCellValue(new CellPosition(row, column), value);
@@ -712,6 +712,7 @@ public sealed class CellControl : UiElement, IStandardThemedControl
         private readonly CellControl _control;
         private readonly HeaderSelectionGesture _selection;
         private bool _isDragging;
+        private object? _drag;
         private int _dragColumnIndex = -1;
         private double _dragStartPointer;
         private double _dragStartWidth;
@@ -814,6 +815,7 @@ public sealed class CellControl : UiElement, IStandardThemedControl
                     }
 
                     _isDragging = true;
+                    _drag = new object();
                     _dragColumnIndex = divider;
                     _dragStartPointer = input.Position.X;
                     _dragStartWidth = _control.Grid.GetColumnWidth(divider);
@@ -852,7 +854,7 @@ public sealed class CellControl : UiElement, IStandardThemedControl
             {
                 double delta = input.Position.X - _dragStartPointer;
                 double newWidth = Math.Clamp(_dragStartWidth + delta, CellGrid.MinCellWidth, CellGrid.MaxCellWidth);
-                _control.SetColumnWidth(_dragColumnIndex, newWidth);
+                _control.Grid.SetColumnWidth(_dragColumnIndex, newWidth, _drag);
                 _control.SetCursor(UiCursorShape.ResizeHorizontal);
                 InvalidateRender();
                 return true;
@@ -1063,6 +1065,7 @@ public sealed class CellControl : UiElement, IStandardThemedControl
         private readonly CellControl _control;
         private readonly HeaderSelectionGesture _selection;
         private bool _isDragging;
+        private object? _drag;
         private int _dragRowIndex = -1;
         private double _dragStartPointer;
         private double _dragStartHeight;
@@ -1165,6 +1168,7 @@ public sealed class CellControl : UiElement, IStandardThemedControl
                     }
 
                     _isDragging = true;
+                    _drag = new object();
                     _dragRowIndex = divider;
                     _dragStartPointer = input.Position.Y;
                     _dragStartHeight = _control.Grid.GetRowHeight(divider);
@@ -1203,7 +1207,7 @@ public sealed class CellControl : UiElement, IStandardThemedControl
             {
                 double delta = input.Position.Y - _dragStartPointer;
                 double newHeight = Math.Clamp(_dragStartHeight + delta, CellGrid.MinCellHeight, CellGrid.MaxCellHeight);
-                _control.SetRowHeight(_dragRowIndex, newHeight);
+                _control.Grid.SetRowHeight(_dragRowIndex, newHeight, _drag);
                 _control.SetCursor(UiCursorShape.ResizeVertical);
                 InvalidateRender();
                 return true;

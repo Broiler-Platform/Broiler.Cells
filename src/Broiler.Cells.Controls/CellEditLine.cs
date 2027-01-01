@@ -30,6 +30,7 @@ public sealed class CellEditLine : UiElement
     private readonly StandardEdit _editBox;
 
     private CellControl? _cellControl;
+    private bool _isShowing;
     private StandardThemeTokens _theme = StandardThemeTokens.Light;
     private BColor _background = BColor.FromArgb(255, 248, 249, 250);
     private BColor _borderColor = BColor.FromArgb(255, 218, 222, 228);
@@ -71,6 +72,7 @@ public sealed class CellEditLine : UiElement
         };
 
         _editBox.Submitted += (_, _) => CommitEdit();
+        _editBox.TextChanged += (_, _) => OnTextChanged();
 
         AddChild(_addressLabel);
         AddChild(_fxLabel);
@@ -110,9 +112,10 @@ public sealed class CellEditLine : UiElement
         Detach();
         _cellControl = cellControl;
         _cellControl.SelectedCellChanged += OnSelectedCellChanged;
-        _cellControl.CellCommitted += OnCellCommitted;
+        _cellControl.Grid.DraftChanged += OnGridChanged;
+        _cellControl.Grid.ContentChanged += OnGridChanged;
 
-        UpdateFromSelection(_cellControl.SelectedCell);
+        ShowCell();
     }
 
     /// <summary>Detaches from the currently attached CellControl.</summary>
@@ -122,37 +125,32 @@ public sealed class CellEditLine : UiElement
             return;
 
         _cellControl.SelectedCellChanged -= OnSelectedCellChanged;
-        _cellControl.CellCommitted -= OnCellCommitted;
+        _cellControl.Grid.DraftChanged -= OnGridChanged;
+        _cellControl.Grid.ContentChanged -= OnGridChanged;
         _cellControl = null;
     }
 
+    /// <summary>
+    /// Commits the draft, whichever editor it was typed in. A refused draft stays open, with the focus where it was.
+    /// </summary>
     public void CommitEdit()
     {
         string text = _editBox.Text;
-        if (_cellControl is { SelectedCell: { } pos })
-        {
-            _cellControl.SetCellValue(pos, text);
-        }
+        if (_cellControl is not null && !_cellControl.CommitEdit())
+            return;
 
         ValueCommitted?.Invoke(this, text);
-        _cellControl?.Session?.SetFocus(_cellControl);
+        _cellControl?.Grid.Focus();
         InvalidateRender();
     }
 
+    /// <summary>Drops the draft and shows the cell's content again, here and in the grid.</summary>
     public void CancelEdit()
     {
         _cellControl?.CancelEdit();
-        if (_cellControl is { SelectedCell: { } pos })
-        {
-            _editBox.Text = _cellControl.Sheet.GetEditText(pos.Row, pos.Column);
-        }
-        else
-        {
-            _editBox.Text = string.Empty;
-        }
-
+        ShowCell();
         ValueCancelled?.Invoke(this, EventArgs.Empty);
-        _cellControl?.Session?.SetFocus(_cellControl);
+        _cellControl?.Grid.Focus();
         InvalidateRender();
     }
 
@@ -172,29 +170,36 @@ public sealed class CellEditLine : UiElement
         InvalidateRender();
     }
 
-    private void OnSelectedCellChanged(object? sender, CellPosition? position) =>
-        UpdateFromSelection(position);
+    private void OnSelectedCellChanged(object? sender, CellPosition? position) => ShowCell();
 
-    private void OnCellCommitted(object? sender, CellCommittedEventArgs e)
+    private void OnGridChanged(object? sender, EventArgs args) => ShowCell();
+
+    // The grid owns the draft. Typing here edits it, and the bar shows it back whenever it changes.
+    private void OnTextChanged()
     {
-        if (_cellControl?.SelectedCell == e.Position)
-        {
-            _editBox.Text = _cellControl.Sheet.GetEditText(e.Position.Row, e.Position.Column);
-        }
+        if (!_isShowing && _cellControl is not null && !_cellControl.Grid.SetDraft(_editBox.Text))
+            ShowCell();
     }
 
-    private void UpdateFromSelection(CellPosition? position)
+    private void ShowCell()
     {
-        if (position is { } pos && _cellControl is not null)
+        var position = _cellControl?.SelectedCell;
+        string text = position is { } cell ? _cellControl!.Grid.Draft ?? _cellControl.Sheet.GetEditText(cell.Row, cell.Column) : string.Empty;
+        _addressLabel.Text = position?.ToAddress() ?? string.Empty;
+        _isShowing = true;
+        try
         {
-            _addressLabel.Text = pos.ToAddress();
-            _editBox.Text = _cellControl.Sheet.GetEditText(pos.Row, pos.Column);
+            if (_cellControl?.Grid.IsEditing != true)
+            {
+                // Nothing is being typed, so the text box has nothing of its own to undo. Without this, Ctrl+Z here
+                // would bring back text that was typed for another cell.
+                while (_editBox.Undo()) { }
+            }
+
+            if (_editBox.Text != text)
+                _editBox.Text = text;
         }
-        else
-        {
-            _addressLabel.Text = string.Empty;
-            _editBox.Text = string.Empty;
-        }
+        finally { _isShowing = false; }
         InvalidateRender();
     }
 
@@ -202,12 +207,12 @@ public sealed class CellEditLine : UiElement
     {
         if (input.Kind == UiInputEventKind.KeyboardKey && input.KeyTransition == KeyboardKeyTransition.Down)
         {
-            if (string.Equals(input.KeyName, "Escape", StringComparison.OrdinalIgnoreCase))
+            if (IsKey(input, 0x1B, "Escape"))
             {
                 CancelEdit();
                 return true;
             }
-            if (string.Equals(input.KeyName, "Enter", StringComparison.OrdinalIgnoreCase))
+            if (IsKey(input, 0x0D, "Enter"))
             {
                 CommitEdit();
                 return true;
@@ -216,6 +221,12 @@ public sealed class CellEditLine : UiElement
 
         return base.OnInput(input);
     }
+
+    // Windows reports keys by number, the other hosts by name.
+    private static bool IsKey(UiInputEvent input, int nativeKeyCode, string name) =>
+        input.NativeKeyCode == nativeKeyCode ||
+        string.Equals(input.KeyName, name, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(input.KeyName, "VirtualKey:" + nativeKeyCode.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
 
     protected override BSize MeasureCore(BSize availableSize)
     {
