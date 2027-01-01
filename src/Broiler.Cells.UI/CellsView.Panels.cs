@@ -123,7 +123,8 @@ public partial class CellsView
     private void ChangeSheet(string label, Action<SheetModel> change) => _cellControl.Grid.Change(label, () => change(_cellControl.Sheet));
 
     /// <summary>
-    /// Opens one editor. The others close first, and one with entries that were not applied asks before it loses them.
+    /// Opens one editor for the current selection. An open one closes first, and asks when it has entries that were not
+    /// applied.
     /// </summary>
     private void OpenEditor(CellsPanel editor, Action show)
     {
@@ -132,25 +133,22 @@ public partial class CellsView
 
         SettlePanels(() =>
         {
-            foreach (var other in _editors)
-            {
-                if (other != editor)
-                    other.Hide();
-            }
-
+            foreach (var open in _editors)
+                open.Hide();
             show();
             MoveChildToFront(editor);
             RequestFocus(Session?.FocusedElement);
             Invalidate(UiInvalidationKind.Measure | UiInvalidationKind.Arrange | UiInvalidationKind.Render);
-        }, except: editor);
+        });
     }
 
     /// <summary>
     /// Runs something that would close an editor. Entries that were not applied are only dropped when the user says so.
     /// </summary>
-    private void SettlePanels(Action proceed, CellsPanel? except = null)
+    /// <param name="stay">Runs when the user goes on editing instead.</param>
+    private void SettlePanels(Action proceed, Action? stay = null)
     {
-        var edited = Array.Find(_editors, e => e != except && e.HasEdits);
+        var edited = Array.Find(_editors, e => e.HasEdits);
         if (edited is null)
         {
             proceed();
@@ -160,15 +158,16 @@ public partial class CellsView
         if (!TryGetDialogOwner(out var owner))
         {
             SetStatus($"“{edited.AccessibleName}” has entries that are not applied. Apply them or close the panel first.");
+            stay?.Invoke();
             return;
         }
 
-        Ask(owner, "Discard your entries?", $"“{edited.AccessibleName}” has entries that are not applied yet. They only make sense for this worksheet.",
+        Ask(owner, "Discard your entries?", $"“{edited.AccessibleName}” has entries that were not applied. Going on closes it without them.",
         [
             ("Discard entries", () =>
             {
                 edited.Hide();
-                SettlePanels(proceed, except);
+                SettlePanels(proceed, stay);
             }),
             ("Keep editing", () =>
             {
@@ -176,6 +175,7 @@ public partial class CellsView
                 RefreshWorksheetTabs();
                 if (edited.IsPanelVisible)
                     edited.FocusFirst();
+                stay?.Invoke();
             }),
         ], preferLast: true);
     }
@@ -350,7 +350,7 @@ public partial class CellsView
     {
         if (_noteEditPanel.IsPanelVisible)
         {
-            CloseNoteEditor();
+            SettlePanels(CloseNoteEditor);
             return;
         }
 
@@ -496,6 +496,7 @@ public partial class CellsView
 
     public void ToggleAutoFilter()
     {
+        _filterDropdownPopup.Hide(); // It belongs to the filter that is about to go.
         _cellControl.ToggleAutoFilter();
         SetStatus(_cellControl.Sheet.AutoFilter is { } filter ? $"AutoFilter enabled on {CellRanges.Describe(filter.Range)}" : "AutoFilter removed");
     }

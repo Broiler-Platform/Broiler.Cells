@@ -199,6 +199,9 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
 
     private void RequestClose()
     {
+        // A question is shown next to this window, and a minimized window is nowhere on the screen.
+        if (_view.HasUnsavedWork && WindowState == BWindowState.Minimized)
+            SetWindowState(BWindowState.Normal);
         _view.ExitApplication();
 
         // The answer may have to come from the user, and the question is part of this window.

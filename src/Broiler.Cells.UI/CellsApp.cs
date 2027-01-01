@@ -116,6 +116,7 @@ public sealed class CellsApp : IDisposable
 
     public bool Dispatch(UiInputEvent input)
     {
+        input = CellsKeys.WithWindowsNumber(input);
         bool handled = _session.DispatchInput(input) || CellsView.MoveFocusInDialog(_session, input);
         UpdateTooltip(input);
         return handled;

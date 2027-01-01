@@ -299,9 +299,6 @@ public abstract class CellsPanel : UiElement
                 return true;
         }
 
-        // Nothing behind the panel reacts to the pointer while it is over the panel.
-        if (input.Kind is UiInputEventKind.PointerButton or UiInputEventKind.PointerMove or UiInputEventKind.PointerWheel)
-            return true;
         return base.OnInput(input);
     }
 

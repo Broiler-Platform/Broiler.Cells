@@ -66,6 +66,9 @@ public partial class CellsView
             ShowStatus(message);
     }
 
+    /// <summary>Lets a host say something in the footer, such as a limit of its window.</summary>
+    public void ReportStatus(string message) => SetStatus(message);
+
     /// <summary>Asks for a confirmation in the footer. It stays there until it is answered or withdrawn with null.</summary>
     private void SetQuestion(string? question)
     {

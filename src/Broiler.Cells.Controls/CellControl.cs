@@ -297,75 +297,61 @@ public sealed class CellControl : UiElement, IStandardThemedControl
         if (args.IsHandled)
             return true;
 
-        if (hyperlink.IsInternal)
-        {
-            return TryNavigateInternalReference(hyperlink.Target);
-        }
-
-        return false;
-    }
-
-    private bool TryNavigateInternalReference(string target)
-    {
-        if (string.IsNullOrWhiteSpace(target))
+        if (!TryResolve(hyperlink, out var sheet, out var cell) || !TryShowSheet(sheet))
             return false;
 
-        string raw = target.Trim().TrimStart('#').Trim();
-        string? sheetName = null;
-        string cellRef = raw;
+        SelectCell(cell);
+        ScrollCellIntoView(cell);
+        return true;
+    }
 
-        int bangIdx = raw.IndexOf('!');
-        if (bangIdx >= 0)
+    /// <summary>Finds the worksheet and the cell that a link inside the workbook leads to.</summary>
+    public bool TryResolve(CellHyperlink hyperlink, out SheetModel sheet, out CellPosition cell)
+    {
+        ArgumentNullException.ThrowIfNull(hyperlink);
+        sheet = Sheet;
+        cell = new CellPosition(0, 0);
+        string raw = hyperlink.Target.Trim().TrimStart('#').Trim();
+        if (!hyperlink.IsInternal || raw.Length == 0)
+            return false;
+
+        string sheetName = string.Empty, reference = raw;
+        int separator = raw.IndexOf('!');
+        if (separator < 0 && raw.Contains('.') && !CellAddress.TryParse(raw, out _))
+            separator = raw.LastIndexOf('.'); // The notation of OpenDocument files.
+        if (separator >= 0)
+            (sheetName, reference) = (raw[..separator].Trim().Trim('\''), raw[(separator + 1)..].Trim());
+
+        if (CellAddress.TryParse(reference, out var address))
         {
-            sheetName = raw[..bangIdx].Trim().Trim('\'');
-            cellRef = raw[(bangIdx + 1)..].Trim();
+            cell = new CellPosition(address.Row, address.Column);
+            if (sheetName.Length == 0 || Sheet.Workbook is not { } workbook)
+                return true;
+            return workbook.TryGetSheet(sheetName, out sheet!);
         }
-        else if (raw.Contains('.') && !CellAddress.TryParse(raw, out _))
-        {
-            int dotIdx = raw.LastIndexOf('.');
-            sheetName = raw[..dotIdx].Trim().Trim('\'');
-            cellRef = raw[(dotIdx + 1)..].Trim();
-        }
 
-        if (CellAddress.TryParse(cellRef, out var cellAddr))
-        {
-            if (!string.IsNullOrEmpty(sheetName))
-            {
-                if (Sheet.Workbook is { } wb)
-                {
-                    if (wb.TryGetSheet(sheetName, out var targetSheet))
-                    {
-                        int sheetIdx = wb.Sheets.ToList().FindIndex(s => ReferenceEquals(s.Sheet, targetSheet));
-                        SetSheet(targetSheet);
-                        if (sheetIdx >= 0)
-                            wb.Select(sheetIdx);
-                    }
-                    else
-                    {
-                        return false;
-                    }
-                }
-            }
+        // The name of a worksheet alone leads to its first cell.
+        return Sheet.Workbook is { } book && book.TryGetSheet(raw.Trim('\''), out sheet!);
+    }
 
-            var targetPos = new CellPosition(cellAddr.Row, cellAddr.Column);
-            SelectCell(targetPos);
-            ScrollCellIntoView(targetPos);
+    /// <summary>
+    /// Shows another worksheet of the workbook. Text that is still being typed is finished first. If it is refused, the
+    /// jump does not happen, because the text would be lost.
+    /// </summary>
+    private bool TryShowSheet(SheetModel sheet)
+    {
+        if (ReferenceEquals(sheet, Sheet))
             return true;
-        }
+        if (!CommitEdit())
+            return false;
 
-        if (Sheet.Workbook is { } workbook && workbook.TryGetSheet(raw.Trim('\''), out var matchingSheet))
-        {
-            int sheetIdx = workbook.Sheets.ToList().FindIndex(s => ReferenceEquals(s.Sheet, matchingSheet));
-            SetSheet(matchingSheet);
-            if (sheetIdx >= 0)
-                workbook.Select(sheetIdx);
-            var a1 = new CellPosition(0, 0);
-            SelectCell(a1);
-            ScrollCellIntoView(a1);
-            return true;
-        }
-
-        return false;
+        // The workbook tells everyone who shows it, such as a view with worksheet tabs, which then switches this control
+        // and brings back the selection. Without such a view this control follows by itself.
+        if (sheet.Workbook is { } workbook && workbook.Sheets.ToList().FindIndex(s => ReferenceEquals(s.Sheet, sheet)) is >= 0 and var index)
+            workbook.Select(index);
+        if (!ReferenceEquals(sheet, Sheet))
+            SetSheet(sheet);
+        return true;
     }
 
     /// <summary>

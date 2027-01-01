@@ -115,6 +115,7 @@ public partial class CellsView : UiElement
         {
             RememberSelection();
             UpdateSelectionSummary();
+            _validationPicklistPopup.Hide(); // The list belongs to the cell that was active.
         };
         _cellControl.Grid.ContentChanged += (_, _) =>
         {
@@ -1213,8 +1214,20 @@ public partial class CellsView : UiElement
 
     private void FollowLink(CellHyperlinkNavigatedEventArgs e)
     {
-        if (e.IsHandled || e.Hyperlink.IsInternal)
+        if (e.IsHandled)
             return;
+
+        if (e.Hyperlink.IsInternal)
+        {
+            // Another worksheet closes the editors of this one, so entries in them are settled first.
+            if (Array.Exists(_editors, editor => editor.HasEdits) && _cellControl.TryResolve(e.Hyperlink, out var sheet, out _) && !ReferenceEquals(sheet, _cellControl.Sheet))
+            {
+                e.IsHandled = true;
+                SettlePanels(() => _cellControl.NavigateHyperlink(e.Hyperlink));
+            }
+
+            return;
+        }
 
         e.IsHandled = true;
         string target = e.Hyperlink.Target;

@@ -159,6 +159,63 @@ public sealed class PanelScopeTests
     }
 
     [Fact]
+    public void OpeningAnEditorAgainDoesNotDropEntriesEither()
+    {
+        using var stage = WithTable();
+        var validation = Open(stage, "validation");
+        Edit(stage, validation);
+        stage.Select("C3");
+        stage.Run("data.validation");
+        stage.Answer("Keep editing");
+        Assert.Equal("A1:B3", stage.View.DataValidationDialog.RangeEdit.Text);
+        stage.Run("data.sort");
+        stage.Answer("Keep editing");
+        Assert.True(validation.HasEdits);
+        stage.Run("data.validation");
+        stage.Answer("Discard entries");
+        Assert.Equal("C3", stage.View.DataValidationDialog.RangeEdit.Text);
+        stage.Press("Escape");
+
+        // The note key closes an open note, but not one with a text that was not saved.
+        var note = Open(stage, "note");
+        stage.View.CellControl.Grid.Focus();
+        stage.Press("Shift+F2");
+        Assert.False(note.IsPanelVisible);
+        Open(stage, "note");
+        stage.Type("draft");
+        stage.View.CellControl.Grid.Focus();
+        stage.Press("Shift+F2");
+        stage.Answer("Keep editing");
+        Assert.Equal("draft", stage.View.NoteEditor.NoteText);
+    }
+
+    [Fact]
+    public void AListGoesAwayWithWhatItBelongsTo()
+    {
+        using var stage = WithTable();
+        Open(stage, "filter");
+        stage.View.CellControl.Grid.Focus();
+        stage.Press("Ctrl+Shift+L");
+        Assert.Null(stage.Sheet.AutoFilter);
+        Assert.False(stage.View.IsFilterDropdownVisible);
+        stage.Press("Ctrl+Z");
+        Assert.NotNull(stage.Button("Filter, on"));
+        Open(stage, "filter");
+        stage.View.Workbook.History.Redo();
+        Assert.False(stage.View.IsFilterDropdownVisible);
+        Assert.NotNull(stage.Button("Filter"));
+
+        stage.Sheet.AddDataValidation(ListRule("Yes,No", "B2"));
+        stage.Select("B2");
+        stage.Press("Alt+Down");
+        Assert.True(stage.View.IsValidationPicklistVisible);
+        stage.Click(stage.CellPoint("D5"));
+        Assert.False(stage.View.IsValidationPicklistVisible);
+        Assert.Equal("D5", stage.View.AddressText);
+        Assert.Equal("12", stage.Sheet[1, 1]);
+    }
+
+    [Fact]
     public void OnlyOneEditorIsOpenAndFindStaysNextToIt()
     {
         using var stage = WithTable();
@@ -327,6 +384,47 @@ public sealed class PanelScopeTests
         Assert.Empty(stage.Sheet.ConditionalFormats);
         stage.Press("Ctrl+Z");
         Assert.Equal(2, stage.Sheet.ConditionalFormats.Count);
+    }
+
+    [Fact]
+    public void ALinkToAnotherWorksheetFollowsTheSameRules()
+    {
+        using var stage = WithTable();
+        var link = new CellHyperlink("#Sheet2!C3");
+        stage.Select("B2");
+
+        // What is being typed is finished first, and the selection is there again on the way back.
+        stage.Type("13");
+        Assert.True(stage.View.CellControl.NavigateHyperlink(link));
+        Assert.Equal(("Sheet2", "C3"), (stage.View.Workbook.SelectedSheet.Name, stage.View.AddressText));
+        Assert.Equal("Sheet2", stage.View.WorksheetTabs.SelectedTab!.Header);
+        stage.Press("Ctrl+PageUp");
+        Assert.Equal(("Sheet1", "B2", "13"), (stage.View.Workbook.SelectedSheet.Name, stage.View.AddressText, stage.Sheet[1, 1]));
+
+        var panel = Open(stage, "validation");
+        Edit(stage, panel);
+        stage.View.CellControl.NavigateHyperlink(link);
+        stage.Frame();
+        stage.Answer("Keep editing");
+        Assert.Equal("Sheet1", stage.View.Workbook.SelectedSheet.Name);
+        Assert.True(panel.IsPanelVisible);
+
+        // Within the worksheet nothing closes, so nothing is asked.
+        stage.View.CellControl.NavigateHyperlink(new CellHyperlink("#D5"));
+        Assert.Null(stage.Question);
+        Assert.Equal("D5", stage.View.AddressText);
+
+        stage.View.CellControl.NavigateHyperlink(link);
+        stage.Frame();
+        stage.Answer("Discard entries");
+        Assert.Equal(("Sheet2", "C3"), (stage.View.Workbook.SelectedSheet.Name, stage.View.AddressText));
+
+        // Text that is refused keeps the cell.
+        stage.View.SetEntryMode(CellEntryMode.Number);
+        stage.Type("x");
+        Assert.False(stage.View.CellControl.NavigateHyperlink(new CellHyperlink("#Sheet1!A1")));
+        Assert.Equal("Sheet2", stage.View.Workbook.SelectedSheet.Name);
+        Assert.Equal("x", stage.View.CellControl.Grid.Draft);
     }
 
     private static void Submit(CellsPanel panel)

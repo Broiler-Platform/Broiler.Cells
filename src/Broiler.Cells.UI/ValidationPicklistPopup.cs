@@ -177,22 +177,22 @@ public sealed class ValidationPicklistPopup : UiElement
 
         if (input.Kind == UiInputEventKind.KeyboardKey && input.KeyTransition == KeyboardKeyTransition.Down)
         {
-            if (input.NativeKeyCode == 27 || string.Equals(input.KeyName, "Escape", StringComparison.OrdinalIgnoreCase))
+            if (CellsKeys.Is(input, CellsKeys.Escape, "Escape"))
             {
                 Hide();
                 return true;
             }
-            if (input.NativeKeyCode == 38 || string.Equals(input.KeyName, "Up", StringComparison.OrdinalIgnoreCase))
+            if (CellsKeys.Is(input, CellsKeys.Up, "Up"))
             {
                 Highlight(_hoveredIndex <= 0 ? _items.Count - 1 : _hoveredIndex - 1);
                 return true;
             }
-            if (input.NativeKeyCode == 40 || string.Equals(input.KeyName, "Down", StringComparison.OrdinalIgnoreCase))
+            if (CellsKeys.Is(input, CellsKeys.Down, "Down"))
             {
                 Highlight(_hoveredIndex >= _items.Count - 1 ? 0 : _hoveredIndex + 1);
                 return true;
             }
-            if (input.NativeKeyCode == 13 || string.Equals(input.KeyName, "Enter", StringComparison.OrdinalIgnoreCase))
+            if (CellsKeys.Is(input, CellsKeys.Enter, "Enter"))
             {
                 if (_hoveredIndex >= 0 && _hoveredIndex < _items.Count)
                 {

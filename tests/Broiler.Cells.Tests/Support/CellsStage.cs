@@ -7,6 +7,7 @@ using Broiler.Graphics.Rendering;
 using Broiler.Graphics.RenderList;
 using Broiler.Graphics.Windowing;
 using Broiler.Hosting.Windows.Accessibility;
+using Broiler.Input;
 using Broiler.Input.Keyboard;
 using Broiler.Native.Windows.Accessibility;
 using Broiler.UI;
@@ -102,6 +103,15 @@ internal sealed class CellsStage : IDisposable
             if (shift) Dispatch(_input.FromKey(new BKeyEventArgs(0x10, control, false, alt), KeyboardKeyTransition.Up));
             Frame();
         }
+    }
+
+    /// <summary>Presses a key the way another system reports it: by name, with a number of its own.</summary>
+    public void PressNamed(string name, int number, KeyboardModifierState modifiers = KeyboardModifierState.None)
+    {
+        var header = new InputEventHeader(InputDeviceId.FromOpaqueValue("cells-stage"), new InputTimestamp(0, 1000, "cells-stage"), 1);
+        foreach (var transition in new[] { KeyboardKeyTransition.Down, KeyboardKeyTransition.Up })
+            Dispatch(UiInputEvent.FromKeyboardKey(new KeyboardKeyEvent(header, KeyboardKey.FromName(name), transition, modifiers, number, 0, 1, false, false)));
+        Frame();
     }
 
     public void Type(string text)

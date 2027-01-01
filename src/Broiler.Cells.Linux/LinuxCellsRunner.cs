@@ -94,6 +94,8 @@ internal static class LinuxCellsRunner
             {
                 askedToClose = true;
                 app.RequestClose();
+                if (!closeRequested)
+                    app.View.ReportStatus("The close button of this window only works once. To close Broiler Cells later, choose File > Exit.");
             }
 
             if (host.IsInvalidated || processedWindowEvents)

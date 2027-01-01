@@ -223,7 +223,7 @@ public sealed class FindReplacePanel : UiElement
     protected override bool OnInput(UiInputEvent input)
     {
         // The text box reports Enter without its modifiers, so remember whether Shift is down.
-        if (input.Kind == UiInputEventKind.KeyboardKey && (input.NativeKeyCode == 0x10 || input.KeyName.EndsWith("Shift", StringComparison.OrdinalIgnoreCase)))
+        if (input.Kind == UiInputEventKind.KeyboardKey && CellsKeys.Is(input, CellsKeys.Shift, "Shift"))
             _isShiftDown = input.KeyTransition != KeyboardKeyTransition.Up;
 
         if (CellsKeys.IsPress(input))
@@ -244,9 +244,6 @@ public sealed class FindReplacePanel : UiElement
                 return true;
         }
 
-        // Nothing behind the panel reacts to the pointer while it is over the panel.
-        if (input.Kind is UiInputEventKind.PointerButton or UiInputEventKind.PointerMove or UiInputEventKind.PointerWheel)
-            return true;
         return base.OnInput(input);
     }
 

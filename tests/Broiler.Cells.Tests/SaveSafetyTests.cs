@@ -95,6 +95,36 @@ public sealed class SaveSafetyTests
     }
 
     [Fact]
+    public void WithoutAWindowToAskInAPartialFileIsNotWritten()
+    {
+        using var file = new TemporaryFile("stock.csv", Csv);
+        byte[] original = File.ReadAllBytes(file.Path);
+        var view = new CellsView(new SheetModel(5, 5));
+        view.Load(file.Path);
+        view.AddWorksheet();
+        view.SaveDocument();
+        Assert.Equal(original, File.ReadAllBytes(file.Path));
+        Assert.StartsWith("Not saved", view.StatusText);
+        Assert.True(view.IsModified);
+    }
+
+    [Fact]
+    public void FilesThatDifferInCapitalLettersAreDifferentWhereTheSystemSaysSo()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+        using var file = new TemporaryFile("stock.csv", Csv);
+        File.WriteAllText(file.Sibling("Stock.csv"), "keep me");
+        using var stage = new CellsStage();
+        stage.View.Load(file.Path);
+        stage.Press("Ctrl+Shift+S");
+        stage.ChooseFile(file.Sibling("Stock.csv"));
+        Assert.Contains("already exists", stage.QuestionText);
+        stage.Answer("Cancel");
+        Assert.Equal("keep me", File.ReadAllText(file.Sibling("Stock.csv")));
+    }
+
+    [Fact]
     public void PlainTextIsSavedToCsvWithoutAQuestion()
     {
         using var file = new TemporaryFile("stock.csv", Csv);
@@ -311,6 +341,20 @@ public sealed class SaveSafetyTests
         Assert.False(saving.IsCompleted);
         write.SetResult();
         Assert.True(await saving.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+
+        // The same for opening, whatever makes the user stay.
+        stage.Sheet.SetInput(5, 5, "x");
+        var opening = stage.View.OpenDocumentAsync();
+        stage.Frame();
+        stage.Answer("Cancel");
+        Assert.False(await opening.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+        stage.Run("data.validation");
+        stage.Type("draft");
+        opening = stage.View.OpenDocumentAsync();
+        stage.Frame();
+        stage.Answer("Keep editing");
+        Assert.False(await opening.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+        stage.Press("Escape");
 
         var cancelled = stage.View.SaveDocumentAsAsync();
         stage.Frame();

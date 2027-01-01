@@ -297,8 +297,8 @@ public partial class CellsView
         if (!CellsKeys.IsPress(input))
             return false;
 
-        // The browser shell names arrow keys differently from the other hosts.
-        string key = input.KeyName.StartsWith("Arrow", StringComparison.OrdinalIgnoreCase) ? input.KeyName[5..] : input.KeyName;
+        // Some hosts put "Arrow" in front of the names of the arrow keys.
+        string? key = input.KeyName?.StartsWith("Arrow", StringComparison.OrdinalIgnoreCase) == true ? input.KeyName[5..] : input.KeyName;
         foreach (var shortcut in Shortcuts)
         {
             if (shortcut.Control == CellsKeys.HasControl(input) && shortcut.Shift == CellsKeys.HasShift(input) && shortcut.Alt == CellsKeys.HasAlt(input)

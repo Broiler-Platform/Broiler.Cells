@@ -2,6 +2,7 @@ using Broiler.Cells.Core;
 using Broiler.Cells.UI;
 using Broiler.Graphics.Geometry;
 using Broiler.Graphics.Windowing;
+using Broiler.Input.Keyboard;
 using Broiler.UI;
 using Broiler.UI.Button.Standard;
 using Broiler.UI.Edit.Standard;
@@ -588,6 +589,60 @@ public sealed class WorkspaceTests
         stage.Select("A2:A3");
         stage.Press("Shift+Alt+Right");
         Assert.Equal(1, stage.Sheet.GetRowOutlineLevel(1));
+    }
+
+    /// <summary>Keys whose number on Linux or Android means something else on Windows.</summary>
+    public static TheoryData<string, int> ForeignNumbers => new()
+    {
+        { "Equal", 13 },        // Linux: Enter
+        { "BracketRight", 27 }, // Linux: Escape
+        { "Semicolon", 39 },    // Linux: Right
+        { "Quote", 40 },        // Linux: Down
+        { "Digit6", 13 },       // Android: Enter
+        { "KeyR", 46 },         // Android: Delete
+        { "KeyJ", 38 },         // Android: Up
+    };
+
+    [Theory, MemberData(nameof(ForeignNumbers))]
+    public void AKeyOfAnotherSystemIsNotTakenForAWindowsKey(string name, int number)
+    {
+        using var stage = new CellsStage();
+        stage.Select("A1:B3");
+        stage.PressNamed(name, number);
+        Assert.Equal("A1:B3 · 6 cells", stage.View.SelectionSummary);
+        Assert.Equal("Pens", stage.Sheet[2, 0]);
+        Assert.False(stage.History.CanUndo);
+
+        // While a formula is being typed, it stays open and the caret stays at the end.
+        stage.View.SetEntryMode(CellEntryMode.Formula);
+        stage.Select("C2");
+        stage.Type("=IF(B2");
+        stage.PressNamed(name, number);
+        stage.Type("=12,1,2)");
+        Assert.Equal("=IF(B2=12,1,2)", stage.View.CellControl.Grid.Draft);
+        stage.PressNamed("Enter", 28);
+        Assert.Equal("1", stage.Sheet[1, 2]);
+    }
+
+    [Fact]
+    public void ShortcutsWorkWithTheNumbersOfOtherSystems()
+    {
+        using var stage = new CellsStage();
+        stage.Select("B2");
+        stage.PressNamed("F12", 88, KeyboardModifierState.Control); // Linux: the number of X
+        stage.PressNamed("Numpad6", 77, KeyboardModifierState.Control); // Linux: the number of M
+        Assert.Equal("12", stage.Sheet[1, 1]);
+        Assert.False(stage.History.CanUndo);
+        stage.PressNamed("KeyB", 30, KeyboardModifierState.Control); // Android
+        Assert.True(stage.Sheet.GetContent(1, 1).Font.Bold);
+        stage.PressNamed("z", 90, KeyboardModifierState.Control); // A browser
+        Assert.False(stage.Sheet.GetContent(1, 1).Font.Bold);
+        stage.PressNamed("я", 90, KeyboardModifierState.Control | KeyboardModifierState.Shift); // A browser with a Russian layout
+        Assert.True(stage.Sheet.GetContent(1, 1).Font.Bold);
+        stage.PressNamed("ArrowDown", 20);
+        Assert.Equal("B3", stage.View.AddressText);
+        stage.PressNamed("ArrowRight", 22, KeyboardModifierState.Shift);
+        Assert.Equal("B3:C3 · 2 cells", stage.View.SelectionSummary);
     }
 
     [Fact]

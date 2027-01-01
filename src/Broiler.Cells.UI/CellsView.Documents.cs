@@ -61,10 +61,13 @@ public partial class CellsView
     /// <summary>Whether there is work that no file holds yet.</summary>
     public bool IsModified => _workbook.IsModified;
 
+    /// <summary>Whether leaving would ask something first: changes, text that is still being typed, or open entries.</summary>
+    public bool HasUnsavedWork => IsModified || _cellControl.IsEditing || Array.Exists(_editors, e => e.HasEdits);
+
     /// <summary>
     /// Writes the document. The default writes a complete copy next to the destination and then replaces it, so a
-    /// failure leaves the old file alone. A host can write elsewhere, and a task that is still running counts as not
-    /// saved until it completes.
+    /// failure leaves the old file alone. A host can write elsewhere. It has to read the sheet before it returns, because
+    /// the user can go on editing. Nothing counts as saved until the task completes.
     /// </summary>
     public Func<SheetModel, string, Task> DocumentWriter { get; set; } = static (sheet, path) =>
     {
@@ -112,13 +115,18 @@ public partial class CellsView
 
     /// <summary>
     /// The one decision behind New, Open, Close, Exit, the window's close button and Alt+F4. It finishes typing, settles
-    /// open panels, and offers to save. <paramref name="proceed"/> only runs once nothing would be lost.
+    /// open panels, and offers to save.
     /// </summary>
-    private void LeaveDocument(string purpose, Action proceed)
+    /// <param name="proceed">Runs once nothing would be lost.</param>
+    /// <param name="stay">Runs when the document stays open.</param>
+    private void LeaveDocument(string purpose, Action proceed, Action? stay = null)
     {
         // A second request while the first is being answered, such as Alt+F4 pressed twice, is the same question.
         if (_isLeaving || IsBehindDialog)
+        {
+            stay?.Invoke();
             return;
+        }
 
         if (_file.IsBeingWritten)
         {
@@ -127,13 +135,16 @@ public partial class CellsView
             _file.AfterWriting += () =>
             {
                 _isLeaving = false;
-                LeaveDocument(purpose, proceed);
+                LeaveDocument(purpose, proceed, stay);
             };
             return;
         }
 
         if (!TryFinishEdits())
+        {
+            stay?.Invoke();
             return;
+        }
 
         SettlePanels(() =>
         {
@@ -146,6 +157,7 @@ public partial class CellsView
             if (!TryGetDialogOwner(out var owner))
             {
                 SetStatus($"Not continued: save or discard your changes before {purpose}.");
+                stay?.Invoke();
                 return;
             }
 
@@ -158,15 +170,21 @@ public partial class CellsView
                     _isLeaving = false;
                     if (outcome == SaveOutcome.Saved && !IsModified)
                         proceed();
+                    else
+                        stay?.Invoke();
                 })),
                 ("Discard", () =>
                 {
                     _isLeaving = false;
                     proceed();
                 }),
-                ("Cancel", () => _isLeaving = false),
+                ("Cancel", () =>
+                {
+                    _isLeaving = false;
+                    stay?.Invoke();
+                }),
             ]);
-        });
+        }, stay: stay);
     }
 
     public void SaveDocument()
@@ -277,9 +295,17 @@ public partial class CellsView
         }
 
         var omissions = FormatOmissions.Find(_cellControl.Sheet, path).Where(o => !o.IsLayout).ToArray();
-        if (omissions.Length == 0 || !TryGetDialogOwner(out var owner))
+        if (omissions.Length == 0)
         {
-            Write(path, holdsWorkbook: omissions.Length == 0, completed);
+            Write(path, holdsWorkbook: true, completed);
+            return;
+        }
+
+        if (!TryGetDialogOwner(out var owner))
+        {
+            // Nobody can agree to a partial file, so none is written.
+            SetStatus($"Not saved: “{Path.GetFileName(path)}” cannot hold {FormatOmissions.Describe(omissions)}.");
+            completed?.Invoke(SaveOutcome.Failed);
             return;
         }
 
@@ -359,9 +385,8 @@ public partial class CellsView
                 return SaveOutcome.Saved;
             }
 
-            SetStatus(FormatOmissions.IsTextOnly(path)
-                ? $"Exported “{worksheet}” to {name}. The workbook itself is not saved."
-                : $"Exported {name}. The workbook itself is not saved.");
+            SetStatus((FormatOmissions.IsTextOnly(path) ? $"Exported “{worksheet}” to {name}." : $"Exported {name}.")
+                + (workbook.IsModified ? " The workbook itself is not saved." : string.Empty));
             return SaveOutcome.Exported;
         }
     }
@@ -395,7 +420,7 @@ public partial class CellsView
         SheetDocumentSerializer.Save(_cellControl.Sheet, path);
         if (!FormatOmissions.CanHoldDocument(path) || omissions.Any(o => !o.IsLayout))
         {
-            SetStatus($"Exported: {Path.GetFileName(path)}. The workbook itself is not saved.");
+            SetStatus($"Exported: {Path.GetFileName(path)}." + (IsModified ? " The workbook itself is not saved." : string.Empty));
             return SaveOutcome.Exported;
         }
 
@@ -425,7 +450,7 @@ public partial class CellsView
             var dialog = new StandardFileDialog { Title = "Open", Mode = UiFileDialogMode.Open, DefaultExtension = ".csv" };
             dialog.SetFileTypeFilters(DocumentFilters, DocumentFilters.Length - 1);
             ShowFileDialog(dialog, owner, path => opened.TrySetResult(path is not null && TryLoad(path)));
-        });
+        }, stay: () => opened.TrySetResult(false));
         return opened.Task;
     }
 
@@ -528,7 +553,9 @@ public partial class CellsView
         ?? (OwnerWindow is { Bounds: { Width: > 0, Height: > 0 } bounds } ? bounds.Size : new BSize(800, 600));
 
     private static bool IsSamePath(string? first, string? second) =>
-        first is not null && second is not null && string.Equals(Path.GetFullPath(first), Path.GetFullPath(second), StringComparison.OrdinalIgnoreCase);
+        first is not null && second is not null && string.Equals(Path.GetFullPath(first), Path.GetFullPath(second),
+            // Where file names differ by capital letters, these are two files.
+            OperatingSystem.IsLinux() || OperatingSystem.IsAndroid() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
 
     private bool IsProtected(string? path) => IsSamePath(path, _file.ProtectedPath);
 

@@ -47,7 +47,14 @@ public partial class CellsView
         return true;
     }
 
-    private void OnHistoryChanged(object? sender, EventArgs args) => RefreshHistoryCommands();
+    private void OnHistoryChanged(object? sender, EventArgs args)
+    {
+        // Every change passes here, those to filters and panes included, which are not changes of cells.
+        RefreshHistoryCommands();
+        UpdateToggles();
+        if (_cellControl.Sheet.AutoFilter is null)
+            _filterDropdownPopup.Hide();
+    }
 
     /// <summary>Names the operation in the menu and on the buttons, and disables what is not available.</summary>
     private void RefreshHistoryCommands()
