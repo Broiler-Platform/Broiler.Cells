@@ -105,7 +105,7 @@ public sealed class MainActivity : Activity
 
     public override bool DispatchKeyEvent(KeyEvent? e)
     {
-        if (e is not null && _view?.ProcessKeyEvent(e) == true)
+        if (e is not null && _keyboard?.Press(e) == true)
             return true;
         return base.DispatchKeyEvent(e);
     }

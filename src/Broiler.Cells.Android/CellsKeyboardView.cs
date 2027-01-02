@@ -22,6 +22,7 @@ internal sealed class CellsKeyboardView : View
     private readonly System.Action<string> _type;
     private ComposedText? _text;
     private (int Start, int End, int WordStart, int WordEnd) _reported;
+    private int _accent;
 
     public CellsKeyboardView(Context context, AndroidBroilerView view, System.Action<string> type)
         : base(context)
@@ -37,6 +38,41 @@ internal sealed class CellsKeyboardView : View
 
     /// <summary>Forgets the text box when the window is gone. The keyboard still says goodbye to it after that.</summary>
     public void Close() => _text = null;
+
+    protected override void OnAttachedToWindow()
+    {
+        base.OnAttachedToWindow();
+        RequestFocus();
+    }
+
+    /// <summary>
+    /// Without a text box, the keys of an attached keyboard belong to the application. Otherwise the on-screen keyboard sees
+    /// them first, can open itself, and keeps letters and Enter for a text box that is not there.
+    /// </summary>
+    public override bool OnKeyPreIme(Keycode keyCode, KeyEvent? e) =>
+        (_text is null && e is not null && Press(e)) || base.OnKeyPreIme(keyCode, e);
+
+    /// <summary>Hands a key to the application. An accent that is typed before its letter waits for it.</summary>
+    public bool Press(KeyEvent key)
+    {
+        int character = key.Action == KeyEventActions.Down ? key.UnicodeChar : 0;
+        int plain = character & KeyCharacterMap.CombiningAccentMask;
+        if (_accent != 0 && plain != 0)
+        {
+            int combined = KeyCharacterMap.GetDeadChar(_accent, plain);
+            _accent = 0;
+            if (combined != 0)
+            {
+                _type(char.ConvertFromUtf32(combined));
+                return true;
+            }
+        }
+
+        if ((character & KeyCharacterMap.CombiningAccent) == 0)
+            return _view.ProcessKeyEvent(key);
+        _accent = plain;
+        return true;
+    }
 
     public override bool OnCheckIsTextEditor() => _text is not null;
 
