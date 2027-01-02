@@ -3,6 +3,7 @@ using System.IO;
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
+using Android.Graphics;
 using Android.OS;
 using Android.Views;
 using Android.Widget;
@@ -60,6 +61,7 @@ public sealed class MainActivity : Activity
                 global::Android.Content.Intent.ActionView,
                 global::Android.Net.Uri.Parse(url.AbsoluteUri))));
 
+        _view.Holder?.AddCallback(new ResizeCallback(_view));
         _view.RenderFrame = _app.RenderFrame;
         _view.DispatchInput = input => _app.Dispatch(input);
         _view.GetSession = () => _app.Session;
@@ -116,6 +118,27 @@ public sealed class MainActivity : Activity
             Finish();
         else
             _app.GoBack();
+    }
+
+    /// <summary>
+    /// Draws again after the size changed. The system throws the first frame away if its buffer was prepared for the old
+    /// size, and the old picture would stay on the screen until the next touch.
+    /// </summary>
+    private sealed class ResizeCallback(AndroidBroilerView view) : Java.Lang.Object, ISurfaceHolderCallback
+    {
+        public void SurfaceChanged(ISurfaceHolder holder, Format format, int width, int height)
+        {
+            foreach (int delay in new[] { 50, 300 })
+                view.PostDelayed(view.InvalidateFrame, delay);
+        }
+
+        public void SurfaceCreated(ISurfaceHolder holder)
+        {
+        }
+
+        public void SurfaceDestroyed(ISurfaceHolder holder)
+        {
+        }
     }
 
     private sealed class BackCallback(Action goBack) : Java.Lang.Object, IOnBackInvokedCallback
