@@ -134,6 +134,14 @@ internal sealed class CellsKeyboardView : View
         public override bool SetSelection(int start, int end) => Do(t => t.Select(start, end));
         public override bool PerformEditorAction(ImeAction editorAction) => Do(t => t.Commit("\n"));
 
+        // Android 14 and later. Without this, the text would only change in a copy that nobody sees.
+        public override bool ReplaceText(int start, int end, ICharSequence word, int newCursorPosition, TextAttribute? textAttribute) => Do(t =>
+        {
+            t.Finish();
+            t.Select(start, end);
+            t.Commit(word.ToString());
+        });
+
         private string Text => text.Box.Text;
         public override ICharSequence? GetTextBeforeCursorFormatted(int length, GetTextFlags flags) =>
             new String(Text[System.Math.Max(0, text.Selection.Start - System.Math.Max(0, length))..text.Selection.Start]);

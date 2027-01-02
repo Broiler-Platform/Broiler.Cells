@@ -47,7 +47,7 @@ start; measure; shot 01-start
 
 # An attached keyboard, before any text box was used: type on the sheet, move, and delete.
 tap 200 440; adb shell input text 42; key KEYCODE_ENTER; shot 01x-keys-on-sheet
-key KEYCODE_DPAD_UP; key KEYCODE_FORWARD_DEL; shot 01y-keys-deleted
+key KEYCODE_FORWARD_DEL; key KEYCODE_DPAD_UP; shot 01y-keys-deleted
 adb shell input keycombination KEYCODE_ALT_LEFT KEYCODE_E 2> /dev/null; adb shell input text Angel; key KEYCODE_ENTER; shot 01z-accent
 adb shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_Z 2> /dev/null; sleep 1
 
@@ -62,6 +62,10 @@ twice 296 272; raw 460 1865; raw 808 1712; shot 02-typed-by-touch
 tap 104 328; sleep 1; shot 03-touched-elsewhere
 twice 296 300; raw 460 1865; raw 808 1712; raw 992 2032; shot 03a-backspace
 raw 992 2179; sleep 1; shot 03b-enter-by-touch
+# Take a suggestion of the keyboard, and let it correct "Teh".
+twice 296 356; raw 460 1865; raw 808 1712; sleep 1; raw 540 1585; shot 03c-suggestion
+raw 486 1712; raw 270 1712; raw 690 1865; raw 540 2179; sleep 1; shot 03d-corrected
+raw 992 2179; sleep 1; shot 03e-entered
 twice 200 700; adb shell input text low; sleep 1; shot 04-low-cell
 raw 992 2179; shot 05-low-entered
 key KEYCODE_DPAD_RIGHT; adb shell input text 17; key KEYCODE_ENTER; adb shell input text lower; key KEYCODE_ENTER; shot 05x-keys-again
