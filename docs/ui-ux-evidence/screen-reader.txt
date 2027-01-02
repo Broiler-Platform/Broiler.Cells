@@ -1,0 +1,59 @@
+What NVDA said
+==============
+
+NVDA 2026.3.3 on Windows Server 2025 (10.0.26100) with Broiler Cells at commit 35edd4a.
+The keys were pressed one after the other. NVDA wrote down its speech instead of playing it.
+The columns are the keys, the title of the window in front, and the speech. A bar separates what was said at different times.
+"English (not supported)" is about the voice, because none was installed.
+
+Start                 Broiler Cells     Broiler Cells | Sheet control grouping | Sheet grouping B2 12
+Right                 Broiler Cells     C2 empty
+Left                  Broiler Cells     B2 12
+Shift+Down            Broiler Cells     B2:B3 · 2 cells
+Ctrl+F                Broiler Cells     Find and replace dialog | Find text edit Text to find (Enter for the next match, Shift+Enter for the previous one) blank
+typed "Pens"          Broiler Cells     English (not supported) P | 2 matches | e | n | 1 match | s
+Enter                 Broiler Cells     A3 Pens | 1 of 1
+Escape                Broiler Cells     Sheet control grouping | Sheet grouping A3 Pens
+F6                    Broiler Cells     Worksheets tab control Worksheets (F2 renames the current one) | Example tab selected
+F6                    Broiler Cells     Main menu menu collapsed | File menu
+Enter                 Broiler Cells     expanded
+Right                 Broiler Cells     Edit menu
+Right                 Broiler Cells     Insert menu
+Right                 Broiler Cells     View menu
+Right                 Broiler Cells     Format menu
+Right                 Broiler Cells     Data menu
+Down                  Broiler Cells     Sort A to Z
+Down                  Broiler Cells     Sort Z to A
+Down                  Broiler Cells     Sort...
+Down                  Broiler Cells     Filter, Ctrl+Shift+L
+Down                  Broiler Cells     Clear Filter
+Down                  Broiler Cells     Reapply Filter, Ctrl+Alt+L
+Down                  Broiler Cells     Data Validation...
+Enter                 Broiler Cells     Data Validation on Example dialog | Source edit Items separated by commas, or a range such as =D1:D5 blank
+Enter without items   Broiler Cells     Enter the allowed items, such as Yes,No, or a range such as =D1:D5.
+Tab                   Broiler Cells     Ignore blank check box checked Accept empty cells
+Shift+Tab             Broiler Cells     Source edit invalid entry Enter the allowed items, such as Yes,No, or a range such as =D1:D5. Items separated by commas, or a range such as =D1:D5 blank
+Shift+Tab             Broiler Cells     Allow: List of items combo box collapsed What may be entered
+Down opens the list   Broiler Cells     expanded | List of items
+Down                  Broiler Cells     Whole number
+Escape                Broiler Cells     collapsed
+Escape                Broiler Cells     Sheet control grouping | Sheet grouping A3 Pens
+typed "draft"         Broiler Cells     Cell A3 edit d | r | a | f | t
+Alt+F4                Unsaved changes   Unsaved changes | Save button | Unsaved changes. Save your changes to this workbook before closing Broiler Cells?
+Tab                   Unsaved changes   Discard button
+Tab                   Unsaved changes   Cancel button
+Enter on Cancel       Broiler Cells *   Broiler Cells * | Sheet control grouping | Sheet grouping A3 draft | Broiler Cells *
+Ctrl+Shift+S          Save As           Save As | File name edit selected Spreadsheet
+Tab                   Save As           Up one level button
+Tab                   Save As           File type: CSV Files (*.csv) combo box collapsed
+Tab                   Save As           Sort: Name combo box collapsed
+Tab                   Save As           Save button
+Tab                   Save As           Cancel button
+Tab                   Save As           Places list | Working folder
+Tab                   Save As           Files list
+Tab                   Save As           Folders list
+Tab                   Save As           File name edit selected Spreadsheet
+Escape                Broiler Cells *   Broiler Cells * | Sheet control grouping | Sheet grouping A3 draft
+Alt+F4                Unsaved changes   Unsaved changes | Save button | Unsaved changes. Save your changes to this workbook before closing Broiler Cells?
+Tab                   Unsaved changes   Discard button
+Enter on Discard      -                 (the program ends)

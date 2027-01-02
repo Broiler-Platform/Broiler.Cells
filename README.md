@@ -55,7 +55,7 @@ dotnet build Broiler.Android.Cells.slnx -c Release
 # WebAssembly (requires the wasm-tools workload)
 dotnet publish src/Broiler.Cells.WebAssembly/Broiler.Cells.WebAssembly.csproj -c Release
 
-# Tests
+# Tests (on Windows, some of them open the program for about twenty seconds)
 dotnet test --solution Broiler.Cells.Tests.slnx -c Release
 ```
 

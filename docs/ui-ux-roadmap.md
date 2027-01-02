@@ -1,6 +1,6 @@
 # Broiler Cells UI/UX roadmap
 
-**Status** — Implemented in the shared code and verified with automated tests. The checks that need a real Windows desktop, a screen reader or an Android device are open, and so is the review by a second person. A box is ticked when its task was verified, and an open box says what is missing. The [UI/UX record](ui-ux-record.md) holds the evidence. The baseline is the Windows Release build at `12735e5`. The review reproduced 11 findings in Windows and identified two more through source inspection. The numbers below match the review report.
+**Status** — Implemented, and verified with automated tests, on Windows with a screen reader, and on emulated phones. The review by a second person is open. A box is ticked when its task was verified, and an open box says what is missing. The [UI/UX record](ui-ux-record.md) holds the evidence and the checks that only a person can do. The baseline is the Windows Release build at `12735e5`. The review reproduced 11 findings in Windows and identified two more through source inspection. The numbers below match the review report.
 
 **First delivery goal** — A user can edit a workbook, change worksheets, save or cancel safely, and trust that a rule only changes the intended cells. The next delivery restores the data tools and makes editing reversible. The final delivery completes the formula, search, accessibility and layout work.
 
@@ -29,7 +29,7 @@ These are planning estimates for one engineer familiar with the codebase, includ
 
 | ID | Priority | Finding | Evidence | Completion check |
 |---|---|---|---|---|
-| 01 | Critical | Exit loses unsaved edits | Windows | M1.1–1.3 · Cancel and failed saves preserve edits · *tested, native window open* |
+| 01 | Critical | Exit loses unsaved edits | Windows | M1.1–1.3 · Cancel and failed saves preserve edits · *tested, also in the real window* |
 | 02 | Critical | Validation edits a hidden sheet | Windows | M2.1–2.2 · stale editors cannot apply · *tested* |
 | 03 | Critical | Rules affect cells outside the range | Code | M2.3–2.5 · only targeted cells change · *tested* |
 | 04 | Critical | CSV can silently omit work | Code | M1.4–1.5 · export never marks omitted content saved · *tested* |
@@ -37,7 +37,7 @@ These are planning estimates for one engineer familiar with the codebase, includ
 | 06 | High | Validation footer is off-screen | Windows | M3.3–3.5 · all actions reachable at 1000 × 400 · *tested* |
 | 07 | High | Sample quantities total zero | Windows | M5.1 · sample totals 16 and recalculates · *tested* |
 | 08 | High | Committed edits lack Undo and Redo | Windows | M4.1–4.5 · undo and redo across sheets · *tested* |
-| 09 | High | Windows reports the wrong focused field | Windows automation | M6.1–6.2 · focus follows the visible caret · *tested, screen reader open* |
+| 09 | High | Windows reports the wrong focused field | Windows automation | M6.1–6.2 · focus follows the visible caret · *tested, also with NVDA* |
 | 10 | Medium | Formula mode is hard to discover | Windows | M5.2–5.3 · direct mode choice and live draft · *tested* |
 | 11 | Medium | Find reports 0 of 1 after navigation | Windows | M5.4 · active result and count agree · *tested* |
 | 12 | Medium | Equal To lacks a selected control | Windows | M5.5 · equality can be selected and reselected · *tested* |
@@ -61,7 +61,7 @@ These are planning estimates for one engineer familiar with the codebase, includ
 
 - [x] **1.1** Track the current workbook revision and last successfully saved revision. Cover all sheets, structure changes, styles, rules, notes and other user changes. Audit the separate validation and conditional format events. Ignore selection, scrolling, initialization and recalculation alone. Show a modified indicator and handle pending in-cell and formula-bar edits before leaving.
 - [x] **1.2** Make save completion explicit. Await actual writing, including work posted to the UI dispatcher. Distinguish saved, exported, canceled and failed outcomes. Update the path, title and saved revision only after the corresponding write succeeds. Keep newer edits marked modified if a save completes late.
-- [ ] **1.3** Route New, Open, Close, Exit, the window close button and Alt+F4 through one decision. Offer **Save**, **Discard** and **Cancel** for changed workbooks. Prevent duplicate prompts. Keep the current workbook, selection and draft available on cancellation, invalid input, incompatible import or write failure. Replace the document only after a successful read. *Open: the close button and Alt+F4 of the native window. The close guard is in place and compiles, and everything behind it is tested.*
+- [x] **1.3** Route New, Open, Close, Exit, the window close button and Alt+F4 through one decision. Offer **Save**, **Discard** and **Cancel** for changed workbooks. Prevent duplicate prompts. Keep the current workbook, selection and draft available on cancellation, invalid input, incompatible import or write failure. Replace the document only after a successful read.
 - [x] **1.4** Check for omissions before writing. Cover a single formatted sheet, formulas, extra sheets, rules and a CSV that gained sheets after opening. Prefer XLSX for new workbooks with rich content. For a lossy CSV offer **Save workbook as XLSX**, **Export active sheet as CSV** and **Cancel**. Name the affected sheet and omitted content.
 - [x] **1.5** Keep an export separate from the workbook save path and saved revision. A partial export must never satisfy Save during close. Retain staged writes, imported-original protection and XLS partial-export rejection. Disclose known workbook codec limits before a user relies on a save, including unsupported validations and conditional formatting. See [file support](spreadsheet-file-support.md).
 - [x] **1.6** Preserve browser file-command delegation and recovery semantics. A browser download or visible-sheet checkpoint cannot prove that a full workbook was saved. Keep host-specific behavior documented.
@@ -139,7 +139,7 @@ These are planning estimates for one engineer familiar with the codebase, includ
 **Start in** `CellsWindow.cs` and its `WindowsAutomationBridge`, shared panel focus handling, `CellsView.cs`, `CellControl.cs` and `CellEditLine.cs`.
 
 - [x] **6.1** Trace keyboard focus from opening a panel through the UI session to Windows UI Automation. Expose the actual focused editor, its name and value. Exclude hidden panel controls from active navigation. Replace ambiguous symbol-only accessible names with action names.
-- [ ] **6.2** Define a visible focus order and return focus to the invoking control or active cell after dismissal. Keep modal focus inside the dialog. Announce changed selection, search counts and validation errors. Test using a screen reader as well as automation snapshots. *Open: the pass with a screen reader. Order, return of the focus, dialogs and announcements are tested.*
+- [x] **6.2** Define a visible focus order and return focus to the invoking control or active cell after dismissal. Keep modal focus inside the dialog. Announce changed selection, search counts and validation errors. Test using a screen reader as well as automation snapshots.
 - [x] **6.3** Remove the fixed 300-pixel status cap. Give feedback the available width and provide a keyboard-accessible way to read long text. Keep file failures and destructive confirmations visible until resolved. Never rely on a clipped status line to explain potential data loss.
 - [x] **6.4** Keep the current cell address by the formula bar. Use the footer for range and cell count, such as **A1:B3 · 6 cells**. Group toolbar commands by purpose, label overflow actions and show shortcut hints. Verify the active state of formatting toggles.
 - [x] **6.5** Prototype inline tab rename and an accessible worksheet menu for rename and removal. Keep add and sheet navigation discoverable. Reduce secondary controls at small heights. Compare visible rows, action reachability and task steps against M0 before choosing the layout.
@@ -151,8 +151,8 @@ These are planning estimates for one engineer familiar with the codebase, includ
 <a id="m7"></a>
 ## M7 — Verify the release candidate
 
-- [ ] **7.1** Run the Release build and full test suite below. Compare to the M0 baseline and record the commit, test totals and any failures. Use the existing [CI workflow](../.github/workflows/ci.yml) for Linux, Android and WebAssembly builds and Windows and Linux test runs. *Open: the CI run. The Release build and the full suite pass on Linux, and the Linux and WebAssembly builds succeed.*
-- [ ] **7.2** Repeat the matrix below with disposable data. Attach before/after screenshots for visual findings, focus traces for accessibility, and reopened workbook or byte comparisons for persistence. Record platform-specific exceptions with an owner. *Open: the rows for Windows and Android. Files, Linux and Chromium are checked.*
+- [x] **7.1** Run the Release build and full test suite below. Compare to the M0 baseline and record the commit, test totals and any failures. Use the existing [CI workflow](../.github/workflows/ci.yml) for Linux, Android and WebAssembly builds and Windows and Linux test runs.
+- [x] **7.2** Repeat the matrix below with disposable data. Attach before/after screenshots for visual findings, focus traces for accessibility, and reopened workbook or byte comparisons for persistence. Record platform-specific exceptions with an owner. *Android was checked on emulated phones.*
 - [x] **7.3** Update [README](../README.md), [feature inventory](../FEATURE_CARD.md), [formula behavior](formula-integration.md), [file limitations](spreadsheet-file-support.md) and [browser guidance](browser-cells.md). Update browser shell text about undo only for behavior verified there.
 - [ ] **7.4** Review all 13 rows against the candidate. Record the fixing commit, evidence and reviewer for each. Treat unresolved critical or high findings as release blockers. Keep any deferred medium finding open with an explicit decision. Mark the roadmap complete only when all 13 pass. *Open: the review by a second person.*
 
