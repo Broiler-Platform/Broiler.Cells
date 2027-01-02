@@ -28,7 +28,9 @@ internal sealed class CellsKeyboardView : View
     {
         _view = view;
         _type = type;
-        _view.Focusable = Focusable = false;
+        _view.Focusable = false;
+        Focusable = true;
+        FocusableInTouchMode = true;
         if (Build.VERSION.SdkInt >= BuildVersionCodes.O)
             DefaultFocusHighlightEnabled = false;
     }
@@ -53,11 +55,7 @@ internal sealed class CellsKeyboardView : View
     {
         if (caret?.Owner is not UiEdit box || Context?.GetSystemService(Context.InputMethodService) is not InputMethodManager keyboard)
         {
-            // Without a text box, the keys of an attached keyboard belong to the application alone. With the focus here, the
-            // on-screen keyboard would see them first, and keep Enter for itself.
             _text = null;
-            Focusable = FocusableInTouchMode = false;
-            ClearFocus();
             _view.NotifyCaretChanged(null);
             return;
         }
@@ -66,7 +64,6 @@ internal sealed class CellsKeyboardView : View
         {
             _text = new ComposedText(box, _type);
             _reported = (_text.Selection.Start, _text.Selection.End, -1, -1);
-            Focusable = FocusableInTouchMode = true;
             RequestFocus();
             keyboard.RestartInput(this);
             keyboard.ShowSoftInput(this, ShowFlags.Implicit);
