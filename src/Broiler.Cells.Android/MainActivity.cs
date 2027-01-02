@@ -19,9 +19,11 @@ namespace Broiler.Cells.Android;
     Theme = "@android:style/Theme.Material.Light.NoActionBar",
     MainLauncher = true,
     Exported = true,
+    // Android starts the activity again for a change that is not listed here, and the open workbook would be gone.
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize |
         ConfigChanges.SmallestScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.UiMode |
-        ConfigChanges.Density,
+        ConfigChanges.Density | ConfigChanges.FontScale | ConfigChanges.Locale | ConfigChanges.LayoutDirection |
+        ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden | ConfigChanges.Navigation,
     WindowSoftInputMode = SoftInput.AdjustResize)]
 public sealed class MainActivity : Activity
 {

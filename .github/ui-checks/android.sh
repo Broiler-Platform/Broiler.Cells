@@ -58,6 +58,8 @@ twice 296 300; raw 460 1865; raw 808 1712; raw 992 2032; shot 03a-backspace
 raw 992 2179; sleep 1; shot 03b-enter-by-touch
 twice 200 700; adb shell input text low; sleep 1; shot 04-low-cell
 raw 992 2179; shot 05-low-entered
+adb shell settings put system font_scale 1.15; sleep 3; adb shell cmd locale set-app-locales org.broiler.cells --locales de-DE 2>/dev/null; sleep 3; shot 05a-font-and-language
+adb shell settings put system font_scale 1.0; sleep 3
 tap 332 14; key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_ENTER; shot 06-validation
 key KEYCODE_BACK; shot 07-back; sleep 6; shot 07b-later
 key KEYCODE_BACK; shot 08-back

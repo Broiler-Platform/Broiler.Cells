@@ -43,8 +43,8 @@ internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindow
 
     private readonly CellsUiHost _host;
     private readonly Func<BWindow, UiHostWindowRequest, IUiHostWindow> _createDialogWindow;
-    private readonly BWindow? _blocked;
     private readonly BWindow? _owner;
+    private readonly bool _isModal;
     private readonly BRect _placement;
     private UiSession? _session;
     private WindowsAutomationBridge? _automation;
@@ -78,8 +78,8 @@ internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindow
         })
     {
         _createDialogWindow = createDialogWindow;
-        _blocked = request.IsModal ? owner : null;
         _owner = owner;
+        _isModal = request.IsModal;
         _placement = request.Placement;
         _host = new CellsUiHost(
             () => ClientSize,
@@ -171,7 +171,7 @@ internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindow
 
     private void BlockOwner(bool isBlocked)
     {
-        if (_blocked is { IsDisposed: false, NativeHandle: not 0 } owner)
+        if (_isModal && _owner is { IsDisposed: false, NativeHandle: not 0 } owner)
             _ = EnableWindow(owner.NativeHandle, !isBlocked);
     }
 

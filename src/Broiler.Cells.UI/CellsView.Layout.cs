@@ -71,7 +71,7 @@ public partial class CellsView
         double panelTop = Math.Min(y, finalRect.Top + menuHeight);
 
         // The formula bar and the format controls.
-        if (isShared && showsFormats)
+        if (isShared)
         {
             double controls = entry + 12 + FormatControlsWidth;
             Place(_cellEditLine, new BRect(left + 8, y + 2, width - 16 - controls - 8, line));

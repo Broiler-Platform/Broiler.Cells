@@ -199,7 +199,7 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
             SetWindowState(BWindowState.Normal);
         _view.ExitApplication();
 
-        // The answer may have to come from the user, and the question is part of this window.
+        // Leaving finishes what was being typed, and that changes the cells.
         if (!IsDisposed && NativeHandle != IntPtr.Zero)
             Invalidate();
     }
