@@ -27,6 +27,7 @@ public sealed class MainActivity : Activity
     private const int OpenDocumentRequest = 1001;
     private const int CreateDocumentRequest = 1002;
     private AndroidBroilerView? _view;
+    private CellsKeyboardView? _keyboard;
     private CellsUiHost? _host;
     private CellsApp? _app;
 
@@ -40,6 +41,7 @@ public sealed class MainActivity : Activity
             Broiler.Media.Image.Managed.ManagedImageCodecs.CreateCodecs()));
 
         _view = new AndroidBroilerView(this, CellsPalette.Canvas);
+        _keyboard = new CellsKeyboardView(this, _view);
         _host = new CellsUiHost(
             () => _view.ViewportSize,
             () => _view.Scale,
@@ -47,7 +49,7 @@ public sealed class MainActivity : Activity
             _view.Present,
             _view.GetClipboardText,
             _view.SetClipboardText,
-            _view.NotifyCaretChanged,
+            _keyboard.NotifyCaretChanged,
             getRenderer: () => _view.Renderer);
 
         _app = new CellsApp(
@@ -63,9 +65,8 @@ public sealed class MainActivity : Activity
         _view.GetSession = () => _app.Session;
 
         var content = new CellsInsetLayout(this);
-        content.AddView(_view, new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MatchParent,
-            ViewGroup.LayoutParams.MatchParent));
+        foreach (var view in new View[] { _keyboard, _view })
+            content.AddView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
         SetContentView(content);
 
         // Android 16 no longer calls OnBackPressed. Earlier systems do, and ignore this.
@@ -87,12 +88,15 @@ public sealed class MainActivity : Activity
 
     protected override void OnDestroy()
     {
+        if (_keyboard is not null)
+            _keyboard.IsClosed = true;
         _view?.Dispose();
         _app?.Dispose();
         _host?.Dispose();
         _app = null;
         _host = null;
         _view = null;
+        _keyboard = null;
         base.OnDestroy();
     }
 
