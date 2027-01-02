@@ -80,6 +80,33 @@ public static class Display
     }
 
     public static void Show(IntPtr window, int command) { ShowWindow(window, command); }
+
+    [StructLayout(LayoutKind.Sequential)] struct TitleBar
+    {
+        public int Size; public Rect Bar;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 6)] public int[] States;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 6)] public Rect[] Buttons;
+    }
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")] static extern IntPtr GetTitleBar(IntPtr window, uint message, IntPtr zero, ref TitleBar bar);
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")] static extern IntPtr HitTest(IntPtr window, uint message, IntPtr zero, IntPtr point);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
+
+    // Clicks the close button like a hand does. The answer 20 means that Windows sees the button at this place.
+    public static string ClickClose(IntPtr window)
+    {
+        SetThreadDpiAwarenessContext(new IntPtr(-4));
+        var bar = new TitleBar { Size = Marshal.SizeOf(typeof(TitleBar)), States = new int[6], Buttons = new Rect[6] };
+        GetTitleBar(window, 0x033F, IntPtr.Zero, ref bar);
+        int x = (bar.Buttons[5].Left + bar.Buttons[5].Right) / 2, y = (bar.Buttons[5].Top + bar.Buttons[5].Bottom) / 2;
+        var hit = HitTest(window, 0x0084, IntPtr.Zero, new IntPtr((y << 16) | (x & 0xFFFF)));
+        SetCursorPos(x, y);
+        System.Threading.Thread.Sleep(300);
+        mouse_event(2, 0, 0, 0, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(60);
+        mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+        return string.Format("at {0},{1}, which is part {2} of the window", x, y, hit);
+    }
 }
 '@
 
@@ -127,5 +154,15 @@ Look 'height-200'
 Look 'maximized'
 [Display]::Show($window, 6); Start-Sleep 1; [Display]::Show($window, 9)
 Look 'restored'
-$program.Kill()
+[Display]::Resize($window, 1000, 400)
+Write-Host "Click on the close button $([Display]::ClickClose($window))"
+Look 'clicked-close' 2500
+[Keyboard]::Press('Escape')
+Look 'clicked-cancel'
+Write-Host "Click on the close button $([Display]::ClickClose($window))"
+Look 'clicked-again' 2500
+[Keyboard]::Press('Tab'); [Keyboard]::Press('Enter')
+Start-Sleep 3; $program.Refresh()
+Write-Host "Ended after Discard: $($program.HasExited), exit code $(if ($program.HasExited) { $program.ExitCode })"
+if (-not $program.HasExited) { $program.Kill() }
 Write-Pictures
