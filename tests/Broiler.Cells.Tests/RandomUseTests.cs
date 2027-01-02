@@ -172,7 +172,7 @@ public sealed class RandomUseTests
                 stage.Run(command);
                 return command;
             case < 96:
-                var (width, height) = (Pick([390, 640, 760, 1000, 1300]), Pick([260, 400, 640]));
+                var (width, height) = (Pick([390, 640, 760, 1000, 1300]), Pick([130, 260, 400, 640]));
                 stage.Resize(width, height);
                 return $"resize to {width} x {height}";
             default:

@@ -68,8 +68,11 @@ adb shell settings put system accelerometer_rotation 0; adb shell settings put s
 adb shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_H; sleep 2; shot 13-landscape-replace
 key KEYCODE_BACK; key KEYCODE_BACK; adb shell settings put system user_rotation 0; sleep 3; shot 14-portrait; sleep 6; shot 14b-later
 key KEYCODE_BACK; shot 15-question
-key KEYCODE_TAB KEYCODE_ENTER; sleep 2; shot 16-discarded
-echo "process after Discard: $(adb shell pidof org.broiler.cells || echo none)"
+key KEYCODE_TAB; shot 15a-tab; sleep 3; shot 15b-later
+key KEYCODE_ENTER; sleep 2; shot 16-discarded-by-key
+start; twice 296 272; raw 460 1865; raw 992 2179; key KEYCODE_BACK; shot 16a-question
+tap 250 459; sleep 2; shot 16b-discarded-by-touch
+echo "--- input methods"; adb logcat -d | tr -d '\r' | grep -aE "ImeTracker|InputMethodManager|showSoftInput|onRequestShow" | grep -a "org.broiler\|onRequestShow\|SHOW" | tail -40 | cut -c1-230
 adb shell am force-stop org.broiler.cells; adb shell wm size 720x1280; adb shell wm density 320; sleep 3
 start; measure; shot 17-small
 tap 332 14; key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_ENTER; sleep 1; shot 18-small-validation
