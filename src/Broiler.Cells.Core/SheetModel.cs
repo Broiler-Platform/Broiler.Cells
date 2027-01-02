@@ -1212,7 +1212,45 @@ public sealed class SheetModel
         return new CellContent(text.Length == 0 ? CellValue.Empty : CellValue.FromText(text), text, ColumnSpan: defCs, RowSpan: defRs);
     }
 
+    /// <summary>The raw invariant input. <see cref="GetLocalEditText"/> gives the text to show in an editor.</summary>
     public string GetEditText(int row, int column) => GetContent(row, column).Input;
+
+    /// <summary>The workbook's locale, or the invariant culture for a sheet outside a workbook.</summary>
+    public System.Globalization.CultureInfo Culture => Workbook?.Culture ?? System.Globalization.CultureInfo.InvariantCulture;
+
+    /// <summary>The cell as the workbook's locale shows it. The indexer gives the invariant text instead.</summary>
+    public string GetDisplayText(int row, int column)
+    {
+        string text = this[row, column];
+        if (text.Length == 0 || CellLocale.IsInvariant(Culture)) return text;
+        var content = GetContent(row, column);
+        return content.Value.IsNumber ? CellLocale.FormatNumber(content.Value, content.NumberFormat, Culture) : text;
+    }
+
+    /// <summary>The raw value as the workbook's locale writes it, or the formula.</summary>
+    public string GetLocalEditText(int row, int column) => CellLocale.EditText(GetContent(row, column), Culture);
+
+    /// <summary>Like <see cref="SetInput"/>, for text typed in the workbook's locale.</summary>
+    public void SetLocalInput(int row, int column, string input, CellEntryMode mode = CellEntryMode.Auto, bool force = false)
+    {
+        if (!force && mode == CellEntryMode.Auto && input == GetLocalEditText(row, column)) return;
+        var (text, storedMode) = CellLocale.ToInvariantInput(input, mode, Culture);
+        // Typing 1234,5 over the text "1234.5" changes the cell, though the invariant input is the same.
+        SetInput(row, column, text, storedMode, force || !CellLocale.IsInvariant(Culture));
+    }
+
+    /// <summary>Puts another cell's typed value here, without its formula or appearance.</summary>
+    internal void SetValue(int row, int column, CellContent source, string display)
+    {
+        var position = new CellPosition(row, column);
+        var before = GetStoredContent(row, column);
+        var next = before with { Value = source.Value, Input = source.Input, Formula = null, CachedText = null };
+        _content[position] = next;
+        if (display.Length == 0) _values.Remove(position);
+        else _values[position] = display;
+        _calculationDirty = true;
+        if (before != next) Changed?.Invoke(this, EventArgs.Empty);
+    }
     public bool HasEditedContent(int row, int column) => _content.ContainsKey(new CellPosition(row, column));
     public void SetInput(int row, int column, string input, CellEntryMode mode = CellEntryMode.Auto, bool force = false)
     {

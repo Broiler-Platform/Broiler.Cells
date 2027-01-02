@@ -67,7 +67,7 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
             (4, 0) => "Long text stays inside this cell",
             (9, 9) => "Last cell",
             _ => string.Empty,
-        }));
+        }), defaultCulture: System.Globalization.CultureInfo.CurrentCulture);
 
         _rootWindow = new StandardWindow
         {

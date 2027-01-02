@@ -318,7 +318,7 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
             if (Sheet.TryGetMerge(row, column, out _, out _, out int cs, out _) && cs > 1)
                 continue;
 
-            string textVal = Sheet[row, column];
+            string textVal = Sheet.GetDisplayText(row, column);
             if (!string.IsNullOrEmpty(textVal))
             {
                 var font = ResolveFont(Sheet.GetContent(row, column).Font);
@@ -348,7 +348,7 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
             if (Sheet.TryGetMerge(row, col, out _, out _, out _, out int rs) && rs > 1)
                 continue;
 
-            string text = Sheet[row, col];
+            string text = Sheet.GetDisplayText(row, col);
             if (!string.IsNullOrEmpty(text))
             {
                 var content = Sheet.GetContent(row, col);
@@ -581,7 +581,7 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         {
             foreach (var kvp in _semanticCells)
             {
-                kvp.Value.UpdateValue(sheet[kvp.Key.Row, kvp.Key.Column]);
+                kvp.Value.UpdateValue(sheet.GetDisplayText(kvp.Key.Row, kvp.Key.Column));
             }
         }
         else
@@ -749,7 +749,7 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
     {
         try
         {
-            Sheet.SetInput(row, column, text, EntryMode, force);
+            Sheet.SetLocalInput(row, column, text, EntryMode, force);
             LastInputError = null;
             return true;
         }
@@ -768,7 +768,7 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
 
         int row = _editingRow;
         int col = _editingCol;
-        string oldValue = Sheet[row, col];
+        string oldValue = Sheet.GetDisplayText(row, col);
         string newValue = _editor.Text;
 
         var validationResult = DataValidationEngine.Validate(Sheet, row, col, newValue);
@@ -785,14 +785,14 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         if (newValue.Contains('\n'))
             Sheet.SetCellWrapText(row, col, true);
 
-        if (newValue != Sheet.GetEditText(row, col) && !ApplyInput(row, col, newValue)) return;
+        if (newValue != Sheet.GetLocalEditText(row, col) && !ApplyInput(row, col, newValue)) return;
         LastInputError = null;
         _isEditing = false;
         _editor.Visibility = UiVisibility.Collapsed;
         _editor.Arrange(BRect.Empty);
         MoveChildToBack(_editor);
 
-        newValue = Sheet[row, col];
+        newValue = Sheet.GetDisplayText(row, col);
         if (_semanticCells.TryGetValue(new CellPosition(row, col), out var semCellCommit))
             semCellCommit.UpdateValue(newValue);
 
@@ -812,8 +812,8 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(col, Sheet.ColumnCount);
 
         value ??= string.Empty;
-        string oldValue = Sheet[row, col];
-        if (!force && Sheet.GetEditText(row, col) == value)
+        string oldValue = Sheet.GetDisplayText(row, col);
+        if (!force && Sheet.GetLocalEditText(row, col) == value)
             return;
 
         if (!force)
@@ -836,17 +836,25 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         }
 
         if (!ApplyInput(row, col, value, force)) return;
-        value = Sheet[row, col];
+        value = Sheet.GetDisplayText(row, col);
         if (_semanticCells.TryGetValue(position, out var semCellSet))
             semCellSet.UpdateValue(value);
         CellCommitted?.Invoke(this, new CellCommittedEventArgs(position, oldValue, value));
         InvalidateRender();
     }
 
+    /// <summary>Shows every cell again, after the workbook's locale changed.</summary>
+    public void RefreshDisplay()
+    {
+        foreach (var (position, cell) in _semanticCells)
+            cell.UpdateValue(Sheet.GetDisplayText(position.Row, position.Column));
+        Invalidate(UiInvalidationKind.Render | UiInvalidationKind.Semantic);
+    }
+
     public void RefreshCellDisplay(CellPosition position)
     {
         if (_semanticCells.TryGetValue(position, out var semCellRef))
-            semCellRef.UpdateValue(Sheet[position.Row, position.Column]);
+            semCellRef.UpdateValue(Sheet.GetDisplayText(position.Row, position.Column));
         Invalidate(UiInvalidationKind.Render | UiInvalidationKind.Semantic);
     }
 
@@ -860,7 +868,7 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         _editor.Visibility = UiVisibility.Collapsed;
         _editor.Arrange(BRect.Empty);
         MoveChildToBack(_editor);
-        _editor.Text = Sheet.GetEditText(_editingRow, _editingCol);
+        _editor.Text = Sheet.GetLocalEditText(_editingRow, _editingCol);
         LastInputError = null;
 
         Session?.SetFocus(this);
@@ -869,7 +877,7 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
 
     private void ClearCell(int row, int column)
     {
-        string oldValue = Sheet[row, column];
+        string oldValue = Sheet.GetDisplayText(row, column);
         if (oldValue.Length == 0)
             return;
 
@@ -1461,7 +1469,7 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         if (_isEditing && _editingRow == row && _editingCol == column)
             return;
 
-        string text = Sheet[row, column];
+        string text = Sheet.GetDisplayText(row, column);
         if (text.Length == 0)
             return;
 
@@ -1739,7 +1747,7 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
             if (isDouble)
             {
                 SelectCell(clicked);
-                StartEditing(Sheet.GetEditText(clicked.Row, clicked.Column));
+                StartEditing(Sheet.GetLocalEditText(clicked.Row, clicked.Column));
                 return true;
             }
 
@@ -1933,7 +1941,7 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
         {
             if (SelectedCell is { } selected)
             {
-                StartEditing(Sheet.GetEditText(selected.Row, selected.Column));
+                StartEditing(Sheet.GetLocalEditText(selected.Row, selected.Column));
                 return true;
             }
             return false;
@@ -2425,7 +2433,7 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
                 var pos = new CellPosition(r, c);
                 if (!_semanticCells.TryGetValue(pos, out var elem))
                 {
-                    elem = new CellSemanticElement(this, r, c, Sheet[r, c]);
+                    elem = new CellSemanticElement(this, r, c, Sheet.GetDisplayText(r, c));
                     _semanticCells[pos] = elem;
                     AddChild(elem);
                 }
@@ -2438,7 +2446,7 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
             selPos.Column >= 0 && selPos.Column < Sheet.ColumnCount &&
             !_semanticCells.TryGetValue(selPos, out var selElem))
         {
-            selElem = new CellSemanticElement(this, selPos.Row, selPos.Column, Sheet[selPos.Row, selPos.Column]);
+            selElem = new CellSemanticElement(this, selPos.Row, selPos.Column, Sheet.GetDisplayText(selPos.Row, selPos.Column));
             _semanticCells[selPos] = selElem;
             AddChild(selElem);
             selElem.Arrange(CellBounds(selPos.Row, selPos.Column));
@@ -2481,7 +2489,7 @@ public sealed class CellGrid : UiElement, IStandardThemedControl
             if (isValidForSheet && _grid.IsCellSelected(_row, _column))
                 state |= UiSemanticState.Selected;
 
-            string text = isValidForSheet ? _grid.Sheet[_row, _column] : _value;
+            string text = isValidForSheet ? _grid.Sheet.GetDisplayText(_row, _column) : _value;
             return base.GetSemanticNodeCore() with
             {
                 Role = UiSemanticRole.Label,

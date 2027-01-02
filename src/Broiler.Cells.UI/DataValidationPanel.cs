@@ -353,8 +353,8 @@ public sealed class DataValidationPanel : UiElement
         {
             _selectedType = existing.Type;
             _selectedOp = existing.Operator;
-            _val1Edit.Text = existing.Formula1 ?? string.Empty;
-            _val2Edit.Text = existing.Formula2 ?? string.Empty;
+            _val1Edit.Text = ShowOperand(existing.Formula1);
+            _val2Edit.Text = ShowOperand(existing.Formula2);
             _allowBlank = existing.AllowBlank;
             _showDropdown = existing.ShowDropdown;
             _selectedErrorStyle = existing.ErrorStyle;
@@ -481,6 +481,15 @@ public sealed class DataValidationPanel : UiElement
         btn.BorderColor = active ? new BColor(0, 100, 200) : CellsPalette.WindowBorder;
     }
 
+    /// <summary>Whether the operands are numbers or dates, which are typed in the workbook's locale.</summary>
+    private static bool ComparesValues(DataValidationType type) =>
+        type is DataValidationType.WholeNumber or DataValidationType.Decimal or DataValidationType.Date or DataValidationType.TextLength;
+
+    private string ShowOperand(string? stored) =>
+        stored is null ? string.Empty
+        : _sheet is not null && ComparesValues(_selectedType) ? CellLocale.ToLocalText(stored, _sheet.Culture)
+        : stored;
+
     public void Apply()
     {
         if (_sheet is null)
@@ -499,6 +508,11 @@ public sealed class DataValidationPanel : UiElement
 
         string val1 = _val1Edit.Text.Trim();
         string val2 = _val2Edit.Text.Trim();
+        if (ComparesValues(_selectedType))
+        {
+            val1 = CellLocale.ToInvariantText(val1, _sheet.Culture);
+            val2 = CellLocale.ToInvariantText(val2, _sheet.Culture);
+        }
         string errMsg = _errorMsgEdit.Text.Trim();
 
         bool hasVal2 = _selectedOp is DataValidationOperator.Between or DataValidationOperator.NotBetween;

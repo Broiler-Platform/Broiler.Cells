@@ -59,6 +59,7 @@ internal static class LinuxCellsRunner
         using CellsApp app = new(
             host,
             () => closeRequested = true,
+            defaultCulture: System.Globalization.CultureInfo.CurrentCulture,
             setWindowTitle: x11Window is null ? null : x11Window.SetTitle);
 
         await using LinuxInputCoordinator input = new(canUseEvdev, Console.WriteLine, externalPointer: x11Window is not null, applicationName: "Broiler Cells");

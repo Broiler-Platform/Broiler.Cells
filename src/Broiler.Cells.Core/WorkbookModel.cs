@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Broiler.Cells.Core;
 
 /// <summary>An editable workbook whose sheets retain their own grid and import metadata.</summary>
@@ -10,6 +12,28 @@ public sealed class WorkbookModel
     public event EventHandler? Changed;
     public event EventHandler? SelectionChanged;
     public event EventHandler? StructureChanged;
+
+    private CultureInfo? _culture;
+
+    /// <summary>
+    /// The locale cells are shown and typed in. Stored values, formulas and workbook files do not depend
+    /// on it, so changing it does not raise <see cref="Changed"/>. Invariant until set.
+    /// </summary>
+    public CultureInfo Culture
+    {
+        get => _culture ?? CultureInfo.InvariantCulture;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            bool changed = !Culture.Equals(value);
+            _culture = value;
+            if (changed) CultureChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>Whether <see cref="Culture"/> was set, rather than left at its default.</summary>
+    public bool HasCulture => _culture is not null;
+    public event EventHandler? CultureChanged;
 
     public WorkbookModel(SheetModel initial, string name = "Sheet1")
     {

@@ -28,7 +28,7 @@ internal static partial class BrowserCellsApp
         var rows = JsonSerializer.Deserialize(SheetSnapshot(), SheetJsonContext.Default.StringArrayArray)!;
         // Pending editor text is part of recovery, without committing or stealing focus.
         if (_app.Session.FocusedElement is StandardEdit edit && _app.CellControl.SelectedCell is { } cell)
-            rows[cell.Row][cell.Column] = edit.Text;
+            rows[cell.Row][cell.Column] = CellLocale.ToInvariantText(edit.Text, _app.CellControl.Sheet.Culture);
         ValidateRecoveryRows(rows);
         return JsonSerializer.Serialize(new CellsRecoverySnapshot {
             name = _name, payload = JsonSerializer.Serialize(rows, SheetJsonContext.Default.StringArrayArray),

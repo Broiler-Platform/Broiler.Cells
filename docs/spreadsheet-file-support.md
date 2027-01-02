@@ -83,8 +83,9 @@ the entry before switching sheets/exporting.
   `yyyy-MM-ddTHH:mm:ss` date-times, and supported spreadsheet error tokens.
   Leading-zero identifiers such as `00123` remain text. A leading apostrophe forces
   text and is omitted from display/export. Formula-like input is literal in Auto.
-- Text forces literal text. Number uses a finite invariant floating-point value.
-  Boolean accepts TRUE/FALSE; Date uses the ISO forms above and a numeric spreadsheet
+- Text forces literal text. Number uses a finite floating-point value
+  in the workbook's locale. Boolean accepts TRUE/FALSE; Date uses the ISO forms above
+  or the locale's numeric short date, and a numeric spreadsheet
   date serial. Error accepts the supported Documents error tokens.
 - Formula requires `=` and an expression. It stores the expression and calculates the supported subset; unsupported expressions show errors.
 - The grid renders formatted text; editors show raw values or formula source.
@@ -95,9 +96,19 @@ the entry before switching sheets/exporting.
   numeric, percentage, dollar-currency, text and ISO date/time styles and restores
   those styles on import. Other custom ODS formats are refused before replacing
   a destination; use XLSX for those. General formatting follows Documents' formatter,
-  and UI formatting uses invariant culture. Arbitrary locales, conditional formats,
+  and cells are shown in the workbook's locale (see below). Conditional formats,
   advanced custom ODF styles, 1904-calendar normalization and the fictitious Excel
   leap day are not complete interoperability claims.
+- Each workbook has a locale (`WorkbookModel.Culture`), which starts as the system's
+  and is changed with **Format > Workbook Locale**. It decides how cells, searches,
+  filter lists, copied text, printing, and PDF/HTML export show numbers, and how typed
+  or pasted numbers and dates and numeric rule operands are read. In a German workbook
+  `1.234,5` is a number and `1.5` is text. Group separators must stand where the locale
+  puts them.
+- The locale changes no stored value. Formulas (`=A1*1.5`), number-format codes,
+  CSV/TSV/Markdown text, recovery text and XLSX/XLS/ODS files are the same in every
+  locale. Workbook files do not store the locale, so a reopened file starts in the
+  system's again. A typed date is displayed as `yyyy-mm-dd` until another format is applied.
 - Typed dates, booleans and errors round-trip alongside numbers/text/formulas on
   all worksheets. A compatibility adapter handles the published preview.29 codecs'
   omissions in format writing and ODS date/error interpretation.

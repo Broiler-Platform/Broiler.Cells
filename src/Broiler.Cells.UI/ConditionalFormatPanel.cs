@@ -376,6 +376,12 @@ public sealed class ConditionalFormatPanel : UiElement
 
         string val1 = _val1Edit.Text.Trim();
         string val2 = _val2Edit.Text.Trim();
+        // A threshold is typed in the workbook's locale and stored invariant; text to look for stays as typed.
+        if (_selectedType == ConditionalFormatRuleType.CellIs)
+        {
+            val1 = CellLocale.ToInvariantText(val1, _sheet.Culture);
+            val2 = CellLocale.ToInvariantText(val2, _sheet.Culture);
+        }
 
         var rule = new ConditionalFormatRule(
             Type: _selectedType,

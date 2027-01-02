@@ -166,12 +166,20 @@ public sealed class FilterDropdownPopup : UiElement
             : null;
         bool blanksSelected = (!isFiltered || filterCol is null) || filterCol.IncludeBlanks;
 
+        // The filter keeps invariant text; the list shows the workbook's locale.
+        var shown = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (_sheet.AutoFilter is { } autoFilter)
+        {
+            for (int row = autoFilter.Range.Start.Row + 1; row <= autoFilter.Range.End.Row; row++)
+                shown.TryAdd(_sheet[row, _column], _sheet.GetDisplayText(row, _column));
+        }
+
         foreach (var val in distinctValues)
         {
             bool isSelected = selectedSet is null || selectedSet.Contains(val);
             _allItems.Add(new FilterCheckItem
             {
-                DisplayText = val,
+                DisplayText = shown.GetValueOrDefault(val, val),
                 Value = val,
                 IsBlank = false,
                 IsSelected = isSelected,
