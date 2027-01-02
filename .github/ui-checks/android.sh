@@ -32,6 +32,7 @@ twice() { local p=$(at $1 $2); adb shell "input tap $p; input tap $p"; sleep 1.5
 key() { for k in "$@"; do adb shell input keyevent $k; done; sleep 1; }
 start() { adb shell monkey -p org.broiler.cells -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1; sleep 8; }
 shot() {
+  adb shell log -t CellsTrace "==== $1"
   adb exec-out screencap -p > "$out/$1.png"
   echo "$1: keyboard $(adb shell dumpsys input_method | tr -d '\r' | grep -oE 'mInputShown=[a-z]+' | head -1 | cut -d= -f2) $(info | grep -oE 'type=ime frame=\[[0-9,]+\]\[[0-9,]+\] visible=[a-z]+' | head -1), in front $(info | grep -oE 'mCurrentFocus=[^}]*' | head -1 | sed 's/.* //')"
 }
@@ -65,6 +66,7 @@ echo "process after Discard: $(adb shell pidof org.broiler.cells || echo none)"
 adb shell am force-stop org.broiler.cells; adb shell wm size 720x1280; adb shell wm density 320; sleep 3
 start; measure; shot 17-small
 tap 332 14; key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_ENTER; sleep 1; shot 18-small-validation
+echo "--- trace"; adb logcat -d -s CellsTrace:V | tr -d '\r' | sed -E 's/^[0-9-]+ ([0-9:.]+) .*CellsTrace: /\1 /' | uniq -c -f1 | cut -c1-120 | head -700
 echo "--- crashes"; adb logcat -d -b crash | cut -c1-220 | head -60
 adb emu kill > /dev/null 2>&1
 

@@ -77,6 +77,9 @@ jobs:
       - name: Install the Android workload
         run: dotnet workload install android
 
+      - name: Add a trace to the package
+        run: python3 .github/ui-checks/trace.py
+
       - name: Build the package
         run: dotnet build src/Broiler.Cells.Android/Broiler.Cells.Android.csproj -c Release -p:AndroidPackageFormat=apk -p:BroilerAndroidAbis=android-x64
 

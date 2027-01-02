@@ -10,7 +10,7 @@ using System.Runtime.InteropServices;
 
 public static class Display
 {
-    [StructLayout(LayoutKind.Sequential)] struct Header { public int Type, Size; public long Adapter; public uint Id; }
+    [StructLayout(LayoutKind.Sequential)] struct Header { public int Type, Size; public uint AdapterLow; public int AdapterHigh; public uint Id; }
     [StructLayout(LayoutKind.Sequential)] struct Scales { public Header Header; public int Least, Current, Most; }
     [StructLayout(LayoutKind.Sequential)] struct Scale { public Header Header; public int Steps; }
     [DllImport("user32.dll")] static extern int GetDisplayConfigBufferSizes(uint flags, out uint paths, out uint modes);
@@ -33,7 +33,7 @@ public static class Display
         Check(GetDisplayConfigBufferSizes(2, out paths, out modes));
         byte[] path = new byte[paths * 72], mode = new byte[modes * 64];
         Check(QueryDisplayConfig(2, ref paths, path, ref modes, mode, IntPtr.Zero));
-        return new Header { Type = type, Size = size, Adapter = BitConverter.ToInt64(path, 0), Id = BitConverter.ToUInt32(path, 8) };
+        return new Header { Type = type, Size = size, AdapterLow = BitConverter.ToUInt32(path, 0), AdapterHigh = BitConverter.ToInt32(path, 4), Id = BitConverter.ToUInt32(path, 8) };
     }
 
     static void Check(int error) { if (error != 0) throw new Win32Exception(error); }
