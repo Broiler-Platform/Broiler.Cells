@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Broiler.Documents.Model;
 using Broiler.Documents.Model.Spreadsheets;
 using Broiler.Graphics.Color;
@@ -155,13 +156,29 @@ public static class ConditionalFormatEngine
         if (content.Value.IsNumber)
             return content.Value.Number;
 
-        if (double.TryParse(text, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out double parsedVal))
-            return parsedVal;
-
-        if (double.TryParse(text, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.CurrentCulture, out double parsedVal2))
-            return parsedVal2;
+        if (TryParseNumber(text, CultureInfo.InvariantCulture, out double number) ||
+            TryParseNumber(text, CultureInfo.CurrentCulture, out number))
+            return number;
 
         return null;
+    }
+
+    /// <summary>
+    /// Reads a number whose group separators stand where they group digits. .NET ignores where they
+    /// stand: the invariant culture reads "1,5" as 15.
+    /// </summary>
+    private static bool TryParseNumber(string text, CultureInfo culture, out double number)
+    {
+        if (!double.TryParse(text, NumberStyles.Float | NumberStyles.AllowThousands, culture, out number))
+            return false;
+
+        string separator = culture.NumberFormat.NumberGroupSeparator;
+        if (separator.Length == 0 || !text.Contains(separator, StringComparison.Ordinal))
+            return true;
+
+        // Three digits in the last group, and two (as India groups) or three in those before it.
+        string group = Regex.Escape(separator);
+        return Regex.IsMatch(text, $@"^\D*[1-9]\d{{0,2}}(?:{group}\d{{2,3}})*{group}\d{{3}}(?!\d|{group})", RegexOptions.CultureInvariant);
     }
 
     private static ConditionalFormatStyle? EvaluateCellIs(ConditionalFormatRule rule, double? numVal, string text)
