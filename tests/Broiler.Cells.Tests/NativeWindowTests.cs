@@ -202,12 +202,17 @@ public sealed class NativeWindowTests
         Assert.Equal((x, y, 820, 520), CellsHostWindow.FindPlace(new BRect(260, -60, 820, 520), windowX, windowY, 1, monitor));
     }
 
-    [Fact(Skip = Reason, SkipUnless = nameof(IsWindows))]
-    public Task TheQuestionIsInTheMiddleOfItsWindow() => NativeStage.Run(stage =>
+    [Theory(Skip = Reason, SkipUnless = nameof(IsWindows))]
+    [InlineData("file.exit", Question)]
+    [InlineData("file.save-as", "Save As")]
+    public Task ADialogIsInTheMiddleOfItsWindow(string command, string title) => NativeStage.Run(stage =>
     {
+        Assert.True(WindowNative.SetWindowPos(stage.Main, 0, 30, 90, 900, 480, WindowNative.SwpNoZOrder)); // Not in the middle of the screen.
         stage.Type("draft");
-        stage.Command(stage.Main, NativeStage.CloseCommand);
-        var (x, y) = NativeStage.Middle(stage.Dialog(Question));
+        stage.Press("Enter");
+        Assert.True(stage.View.CommandDispatcher.TryExecute(command));
+        stage.Settle();
+        var (x, y) = NativeStage.Middle(stage.Dialog(title));
         var (mainX, mainY) = NativeStage.Middle(stage.Main);
         Assert.InRange(x - mainX, -3, 3);
         Assert.InRange(y - mainY, 0, 30); // The title bar is not part of the area it is centered in.

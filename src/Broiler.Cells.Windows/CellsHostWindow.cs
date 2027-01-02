@@ -39,6 +39,8 @@ namespace Broiler.Cells.Windows;
 internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindowChromeHost,
     IUiWindowHost, IUiClipboardHost, IUiTextInputHost, IUiImageHost
 {
+    private const int DefaultWidth = 640, DefaultHeight = 420;
+
     private readonly CellsUiHost _host;
     private readonly Func<BWindow, UiHostWindowRequest, IUiHostWindow> _createDialogWindow;
     private readonly BWindow? _blocked;
@@ -60,8 +62,8 @@ internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindow
         : base(new BWindowOptions
         {
             Title = string.IsNullOrWhiteSpace(request.Title) ? "Broiler Cells" : request.Title,
-            ClientWidth = ToClientExtent(request.Placement.Width, 640),
-            ClientHeight = ToClientExtent(request.Placement.Height, 420),
+            ClientWidth = ToClientExtent(request.Placement.Width, DefaultWidth),
+            ClientHeight = ToClientExtent(request.Placement.Height, DefaultHeight),
             ClearColor = CellsView.Canvas,
             RenderOptions = new BRenderOptions(Antialias: true, VSync: true, SubpixelText: true),
             OwnsMessageLoop = false,
@@ -128,18 +130,21 @@ internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindow
     }
 
     /// <summary>
-    /// Goes to the place in the owner that the dialog asked for. A window is created for the scaling that Windows started
-    /// with. The owner may have another one by now, on another monitor or after a change in the settings.
+    /// Goes to the place in the owner that the dialog asked for, or to the middle of it. A window is created for the scaling
+    /// that Windows started with. The owner may have another one by now, on another monitor or after a change in the settings.
     /// </summary>
     private void MoveToPlace()
     {
         var origin = default(WindowNative.POINT);
         var monitor = new WindowNative.MONITORINFO { CbSize = (uint)Marshal.SizeOf<WindowNative.MONITORINFO>() };
-        if (_placement.IsEmpty || _owner is not { NativeHandle: not 0 } owner || !WindowNative.ClientToScreen(owner.NativeHandle, ref origin)
+        if (_owner is not { NativeHandle: not 0 } owner || !WindowNative.ClientToScreen(owner.NativeHandle, ref origin)
             || !WindowNative.GetMonitorInfo(WindowNative.MonitorFromWindow(owner.NativeHandle, WindowNative.MonitorDefaultToNearest), ref monitor))
             return;
 
-        var (x, y, width, height) = FindPlace(_placement, origin.X, origin.Y, owner.DpiScale, monitor.RcWork);
+        var place = _placement.IsEmpty
+            ? new BRect((owner.ClientSize.Width - DefaultWidth) / 2, (owner.ClientSize.Height - DefaultHeight) / 2, DefaultWidth, DefaultHeight)
+            : _placement;
+        var (x, y, width, height) = FindPlace(place, origin.X, origin.Y, owner.DpiScale, monitor.RcWork);
 
         // On another monitor, the first call changes the scaling and with it the size. The second one corrects that.
         for (int i = 0; i < 2; i++)
