@@ -25,6 +25,12 @@ public partial class CellsView
     /// <summary>Below this width the entry mode and the number format take a line each.</summary>
     private const double StackedFormatWidth = 560;
 
+    /// <summary>The room for the column headers, two rows and the scrollbar. Everything but the formula bar gives way to it.</summary>
+    private const double LowSheetHeight = 100;
+
+    /// <summary>Whether the last layout had to leave something out.</summary>
+    private bool _isLow;
+
     private double _toolbarWidth = -1;
     private StandardButton? _toolbarStop;
 
@@ -42,17 +48,32 @@ public partial class CellsView
         double left = finalRect.Left, width = finalRect.Width;
         double y = finalRect.Top;
         UpdateToggles(); // A theme that was just applied colored all buttons alike.
-        Place(_menu, new BRect(left, y, width, _menu.MenuBarHeight));
-        y += _menu.MenuBarHeight;
-        double panelTop = y;
-        ArrangeToolbar(new BRect(left, y, width, _toolbar.PreferredSize.Height));
-        y += _toolbar.PreferredSize.Height;
+
+        double line = _cellEditLine.PreferredHeight, menuHeight = _menu.MenuBarHeight, toolbarHeight = _toolbar.PreferredSize.Height;
+        double entry = ArrangeEntryControls(0, 0, arrange: false);
+        bool isShared = width >= SharedLineWidth;
+        bool isStacked = width < StackedFormatWidth || entry + 12 + 320 > width - 16;
+        double formatHeight = isShared ? 0 : (ControlHeight + 4) * (isStacked ? 2 : 1);
+        double room = finalRect.Height - menuHeight - toolbarHeight - line - 6 - formatHeight - SheetBarHeight - FooterHeight;
+        _isLow = room < LowSheetHeight;
+        bool showsFormats = isShared || Keep(formatHeight, _entryMode.Element, _applyValueButton, _calculateButton, _preset.Element, _numberFormat, _applyFormatButton);
+        bool showsSheetBar = Keep(SheetBarHeight + FooterHeight, _sheetTabs, _sheetName, _previousSheet, _nextSheet, _addSheet, _renameSheet, _removeSheet,
+            _sheetActions, _address, _status, _readStatus, _unsaved);
+
+        if (Keep(toolbarHeight + menuHeight, _menu, _toolbar))
+        {
+            Place(_menu, new BRect(left, y, width, menuHeight));
+            y += menuHeight;
+            ArrangeToolbar(new BRect(left, y, width, toolbarHeight));
+            y += toolbarHeight;
+        }
+
+        double panelTop = Math.Min(y, finalRect.Top + menuHeight);
 
         // The formula bar and the format controls.
-        double line = _cellEditLine.PreferredHeight;
-        if (width >= SharedLineWidth)
+        if (isShared && showsFormats)
         {
-            double controls = ArrangeEntryControls(0, 0, arrange: false) + 12 + FormatControlsWidth;
+            double controls = entry + 12 + FormatControlsWidth;
             Place(_cellEditLine, new BRect(left + 8, y + 2, width - 16 - controls - 8, line));
             double x = finalRect.Right - 8 - controls;
             x += ArrangeEntryControls(x, y + 2 + (line - ControlHeight) / 2, arrange: true) + 12;
@@ -63,24 +84,44 @@ public partial class CellsView
         {
             Place(_cellEditLine, new BRect(left + 8, y + 2, Math.Max(0, width - 16), line));
             y += line + 4;
-            double entry = ArrangeEntryControls(left + 8, y, arrange: true);
-            bool isStacked = width < StackedFormatWidth || entry + 12 + 320 > width - 16;
-            if (isStacked)
+            if (showsFormats)
+            {
+                ArrangeEntryControls(left + 8, y, arrange: true);
+                if (isStacked)
+                    y += ControlHeight + 4;
+                double x = isStacked ? left + 8 : left + 8 + entry + 12;
+                ArrangeFormatControls(x, y, Math.Min(FormatControlsWidth, finalRect.Right - 8 - x));
                 y += ControlHeight + 4;
-            double x = isStacked ? left + 8 : left + 8 + entry + 12;
-            ArrangeFormatControls(x, y, Math.Min(FormatControlsWidth, finalRect.Right - 8 - x));
-            y += ControlHeight + 4;
+            }
         }
 
-        double footerTop = finalRect.Bottom - FooterHeight;
-        double sheetBarTop = Math.Max(y, footerTop - SheetBarHeight);
-        ArrangeSheetBar(new BRect(left, sheetBarTop, width, SheetBarHeight));
-        Place(_cellControl, new BRect(left + 8, y, Math.Max(0, width - 16), Math.Max(0, sheetBarTop - y - 4)));
-        ArrangeFooter(new BRect(left, footerTop, width, FooterHeight));
+        double footerTop = finalRect.Bottom, sheetBottom = finalRect.Bottom;
+        if (showsSheetBar)
+        {
+            footerTop -= FooterHeight;
+            double sheetBarTop = Math.Max(y, footerTop - SheetBarHeight);
+            ArrangeSheetBar(new BRect(left, sheetBarTop, width, SheetBarHeight));
+            ArrangeFooter(new BRect(left, footerTop, width, FooterHeight));
+            sheetBottom = sheetBarTop - 4;
+        }
+
+        Place(_cellControl, new BRect(left + 8, y, Math.Max(0, width - 16), Math.Max(0, sheetBottom - y)));
         ArrangePanels(new BRect(left, panelTop, width, Math.Max(0, finalRect.Bottom - panelTop)), y, footerTop);
 
         // Only now it is known what fits into the window.
         KeepFocusVisible();
+
+        // Above the keyboard of a phone there can be hardly any height. Then the parts that typing does not need give way to
+        // the cells, one after the other. A part with the focus stays, or comes back when it gets the focus.
+        bool Keep(double height, params UiElement[] parts)
+        {
+            if (room >= LowSheetHeight || parts.Any(part => part.ContainsFocus()))
+                return true;
+            room += height;
+            foreach (var part in parts)
+                Place(part, BRect.Empty);
+            return false;
+        }
     }
 
     private static void Place(UiElement element, BRect bounds)

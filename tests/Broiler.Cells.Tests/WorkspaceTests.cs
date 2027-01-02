@@ -115,6 +115,43 @@ public sealed class WorkspaceTests
         Assert.Equal("x", stage.Sheet[CellsFixtures.Range(cell).StartRow, CellsFixtures.Range(cell).StartCol]);
     }
 
+    /// <summary>A phone in landscape has about this height left above its keyboard.</summary>
+    [Theory]
+    [InlineData(860, 126)]
+    [InlineData(1000, 150)]
+    [InlineData(360, 300)]
+    public void InALowWindowTheCellsKeepTheirRoom(double width, double height)
+    {
+        using var stage = new CellsStage(new SheetModel(100, 20), 411, 840, compactMode: true);
+        stage.DoubleClick(stage.CellPoint("B18"));
+        stage.Resize(width, height);
+        Assert.True(stage.Session.FocusedElement!.GetVisibleBounds().Height >= 20, "The edited cell is hidden.");
+        Assert.True(stage.View.CellEditLine.EditBox.GetVisibleBounds().Height >= 20, "The formula bar is hidden.");
+
+        UiElement[] shown = [.. stage.View.Children.Where(CellsStage.IsShown)];
+        Assert.All(shown, a => Assert.All(shown.Where(b => b != a), b => Assert.True(a.Bounds.Intersect(b.Bounds).IsEmpty, $"{a.GetType().Name} at {a.Bounds} covers {b.GetType().Name} at {b.Bounds}.")));
+        Assert.All(shown, a => Assert.True(a.Bounds.Bottom <= height + 0.5, $"{a.GetType().Name} ends at {a.Bounds.Bottom}."));
+
+        // What gave way comes back with the focus, and goes again.
+        stage.Press("Enter");
+        for (int i = 0; i < 6 && stage.Session.FocusedElement != stage.View.Menu; i++)
+            stage.Press("F6");
+        Assert.True(CellsStage.IsShown(stage.View.Menu));
+        stage.Press("Escape");
+        Assert.True(stage.IsFocusOnSheet);
+    }
+
+    [Fact]
+    public void AFieldStaysWhileTheKeyboardIsOpenForIt()
+    {
+        using var stage = new CellsStage(width: 360, height: 640, compactMode: true);
+        var code = stage.Edit("Number format code");
+        stage.Click(code);
+        stage.Resize(360, 300);
+        Assert.Same(code, stage.Session.FocusedElement);
+        Assert.True(code.GetVisibleBounds().Height >= 20);
+    }
+
     /// <summary>A phone has no Enter key. Its on-screen keyboard sends a line break as text.</summary>
     [Fact]
     public void EnterOnAnOnScreenKeyboardWorksLikeTheKey()
@@ -191,6 +228,24 @@ public sealed class WorkspaceTests
         stage.View.CellControl.Grid.Focus();
         stage.Press("F6", "F6");
         Assert.Equal("Find text", stage.Focus.Name);
+    }
+
+    [Fact]
+    public void EscapeLeadsBackToTheSheetFromEveryArea()
+    {
+        using var stage = new CellsStage();
+        for (int area = 1; area <= 5; area++)
+        {
+            stage.Press([.. Enumerable.Repeat("F6", area)]);
+            string? name = stage.Session.FocusedElement?.AccessibleName;
+            stage.Press("Escape");
+            Assert.True(stage.IsFocusOnSheet, $"Escape stays in {name}.");
+        }
+
+        stage.Press("F6", "F6", "Enter", "Down", "Escape"); // Closes the menu first.
+        Assert.False(stage.View.Menu.IsOpen);
+        stage.Press("Escape");
+        Assert.True(stage.IsFocusOnSheet);
     }
 
     [Fact]

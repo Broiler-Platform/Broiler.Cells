@@ -215,11 +215,20 @@ public partial class CellsView
     private bool IsRunningFromMenu => _menu.IsOpen || _worksheetMenu.IsOpen;
 
     private readonly HighlightSpeech _highlightSpeech = new();
+    private bool _wasMenuOpen;
 
     private void OnInputDispatched(object? sender, UiInputEvent input)
     {
+        if (_isLow) // What is shown depends on the focus then.
+            Invalidate(UiInvalidationKind.Measure | UiInvalidationKind.Arrange | UiInvalidationKind.Render);
         ObserveRename(input);
         UpdateToolbarStop();
+
+        // The menu takes Escape also when it is closed. Then the key leads back to the sheet, like everywhere else.
+        if (!_wasMenuOpen && Session?.FocusedElement == _menu && CellsKeys.IsPress(input) && CellsKeys.Is(input, CellsKeys.Escape, "Escape"))
+            ReturnToSheet();
+        _wasMenuOpen = _menu.IsOpen;
+
         if (Session is not { } session || (_requestedFocus is null && _dialogFocus is null))
         {
             KeepFocusVisible();
