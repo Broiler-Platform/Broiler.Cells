@@ -5,6 +5,9 @@ using Broiler.Graphics;
 using Broiler.Graphics.Geometry;
 using Broiler.Graphics.RenderList;
 using Broiler.Graphics.Text;
+using Broiler.Input;
+using Broiler.Input.Keyboard;
+using Broiler.Input.Text;
 using Broiler.UI;
 using Broiler.UI.Standard;
 using Broiler.UI.Toolbar.Standard;
@@ -56,7 +59,7 @@ public sealed class CellsApp : IDisposable
             .WithDispatcher(new ImmediateUiDispatcher())
             .Build(_host);
 
-        SheetModel sheet = initialSheet ?? CreateDefaultSheet();
+        SheetModel sheet = initialSheet ?? CellsSample.Create();
         _view = new CellsView(sheet, compactMode: _compactMode, fileAction: fileAction, webAction: webAction, printHost: printHost ?? (host as IUiPrintHost))
         {
             OpenUrl = openUrl,
@@ -90,8 +93,13 @@ public sealed class CellsApp : IDisposable
         _tooltip.Deactivate();
 
         StandardThemeController.Apply(_session, CellsView.Theme);
-        _view.CellControl.SelectCell(new CellPosition(0, 0));
+
+        // Typing works from the start, without a click first.
+        _view.CellControl.Grid.Focus();
     }
+
+    private bool _isEnterDown;
+    private long _typed;
 
     public UiSession Session => _session;
     public CellsView View => _view;
@@ -99,18 +107,58 @@ public sealed class CellsApp : IDisposable
     public StandardToolbar Toolbar => _view.Toolbar;
     public CellEditLine CellEditLine => _view.CellEditLine;
     public CellControl CellControl => _view.CellControl;
-    public string WindowTitle => string.IsNullOrEmpty(_view.CurrentFilePath)
-        ? ApplicationName
-        : $"{ApplicationName} - {System.IO.Path.GetFileName(_view.CurrentFilePath)}";
+    public string WindowTitle => _view.WindowTitle;
 
     public BRenderList RenderFrame() => _session.RenderFrame();
 
+    /// <summary>
+    /// Ends the application after unsaved work was dealt with. Hosts call this for every way to close their window.
+    /// </summary>
+    public void RequestClose() => _view.ExitApplication();
+
+    /// <summary>What the back button of a device does: closes what is in front, and only then the application.</summary>
+    public void GoBack()
+    {
+        if (!_view.CloseFront())
+            RequestClose();
+    }
+
     public bool Dispatch(UiInputEvent input)
     {
-        bool handled = _session.DispatchInput(input);
+        input = CellsKeys.WithWindowsNumber(input);
+        if (input.Kind == UiInputEventKind.KeyboardKey && CellsKeys.Is(input, CellsKeys.Enter, "Enter"))
+            _isEnterDown = CellsKeys.IsPress(input);
+        else if (input is { Kind: UiInputEventKind.TextInput, Text: "\n" })
+            return _isEnterDown ? Dispatch(EnterText(input)) : PressEnter(input);
+
+        bool handled = _session.DispatchInput(input) || CellsView.MoveFocusInDialog(_session, input);
         UpdateTooltip(input);
         return handled;
     }
+
+    /// <summary>Types text that no key produced, such as a word from an on-screen keyboard.</summary>
+    public void Type(string text)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(text);
+        var header = new InputEventHeader(InputDeviceId.FromOpaqueValue("cells-text"), new InputTimestamp(++_typed, TimeSpan.TicksPerSecond, "text"), _typed);
+        Dispatch(UiInputEvent.FromTextInput(new TextInputEvent(header, text, InputEventSource.Synthetic)));
+    }
+
+    /// <summary>
+    /// Presses the key for a line break that came without one, which is how the on-screen keyboard of a phone sends Enter.
+    /// </summary>
+    private bool PressEnter(UiInputEvent text)
+    {
+        UiInputEvent Key(KeyboardKeyTransition transition) => UiInputEvent.FromKeyboardKey(new KeyboardKeyEvent(text.Header, KeyboardKey.FromName("Enter"),
+            transition, KeyboardModifierState.None, CellsKeys.Enter, ScanCode: 0, RepeatCount: 1, IsExtended: false, WasDown: false, Source: text.Source));
+
+        bool handled = Dispatch(Key(KeyboardKeyTransition.Down));
+        handled |= Dispatch(text);
+        return Dispatch(Key(KeyboardKeyTransition.Up)) || handled;
+    }
+
+    /// <summary>The character that Windows adds to the Enter key, and that the controls therefore expect.</summary>
+    private static UiInputEvent EnterText(UiInputEvent text) => UiInputEvent.FromTextInput(new TextInputEvent(text.Header, "\r", text.Source));
 
     public void AnimationTick()
     {
@@ -141,22 +189,6 @@ public sealed class CellsApp : IDisposable
 
         _isTicking = wanted;
         _setTicking?.Invoke(wanted);
-    }
-
-    private static SheetModel CreateDefaultSheet()
-    {
-        return new SheetModel(initialValue: (row, column) => (row, column) switch
-        {
-            (0, 0) => "Item",
-            (0, 1) => "Quantity",
-            (1, 0) => "Paper",
-            (1, 1) => "12",
-            (2, 0) => "Pens",
-            (2, 1) => "4",
-            (4, 0) => "Long text stays inside this cell",
-            (9, 9) => "Last cell",
-            _ => string.Empty,
-        });
     }
 
     public void Dispose()

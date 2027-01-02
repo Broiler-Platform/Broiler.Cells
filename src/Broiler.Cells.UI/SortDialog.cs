@@ -1,478 +1,187 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using Broiler.Cells.Core;
 using Broiler.Documents.Model;
-using Broiler.Documents.Model.Spreadsheets;
-using Broiler.Graphics;
-using Broiler.Graphics.Color;
 using Broiler.Graphics.Geometry;
-using Broiler.Graphics.RenderList;
-using Broiler.Graphics.Text;
-using Broiler.Input.Keyboard;
-using Broiler.Input.Mouse;
 using Broiler.UI;
 using Broiler.UI.Button.Standard;
-using Broiler.UI.Label.Standard;
-using Broiler.UI.Standard;
+using Broiler.UI.CheckBox.Standard;
 
 namespace Broiler.Cells.UI;
 
-/// <summary>
-/// A non-modal floating dialog for multi-column sorting with headers support,
-/// multi-level keys, ascending/descending direction, and custom ranges.
-/// </summary>
-public sealed class SortDialog : UiElement
+/// <summary>Sorts a range by up to four columns.</summary>
+public sealed class SortDialog : CellsPanel
 {
     public const double DialogWidth = 440;
-    public const double DialogHeight = 290;
-    private const double LevelRowHeight = 28;
     private const int MaxLevels = 4;
 
-    private readonly BFontStyle _headerFont = new("Segoe UI", 11, BFontWeight.SemiBold);
-    private readonly BFontStyle _labelFont = new("Segoe UI", 9.5);
-    private readonly BFontStyle _boldFont = new("Segoe UI", 9.5, BFontWeight.SemiBold);
-    private readonly BFontStyle _colFont = new("Segoe UI", 9.5);
-
-    private readonly StandardLabel _titleLabel;
-    private readonly StandardButton _closeButton;
-    private readonly StandardButton _addLevelButton;
-    private readonly StandardButton _deleteLevelButton;
-    private readonly StandardButton _hasHeadersButton;
-    private readonly StandardButton _okButton;
-    private readonly StandardButton _cancelButton;
-
-    private bool _isVisible;
-    private SheetModel? _sheet;
-    private CellRangeAddress _range;
-    private bool _hasHeaders = true;
-
+    // All four lines exist from the start, so that a list keeps its place and the focus when levels come and go.
+    private readonly ChoiceList<bool>[] _orders = new ChoiceList<bool>[MaxLevels];
+    private readonly ChoiceList<int>[] _columns = new ChoiceList<int>[MaxLevels];
+    private readonly PanelRow[] _rows = new PanelRow[MaxLevels];
+    private readonly ColumnSlot[] _slots = new ColumnSlot[MaxLevels];
+    private readonly StandardCheckBox _headersBox = PanelControls.CheckBox("My data has headers", "Keep the first row in place and use it to name the columns");
+    private readonly StandardButton _addLevel, _deleteLevel;
     private readonly List<SortLevelItem> _levels = [];
-    private int _hoveredColLevel = -1;
-    private int _hoveredOrderLevel = -1;
 
-    public bool IsPanelVisible => _isVisible;
-    public CellRangeAddress CurrentRange => _range;
-    public bool HasHeaders => _hasHeaders;
+    public SortDialog() : base("Sort", DialogWidth, labelWidth: 64)
+    {
+        _addLevel = PanelControls.Button("Add level", "Sort equal rows by another column", AddLevel, "Add sort level");
+        _deleteLevel = PanelControls.Button("Delete level", "Remove the last sort level", DeleteLevel, "Delete last sort level");
+        SortButton = PanelControls.Button("Sort", "Sort the range (Enter)", ApplySort, isPrimary: true);
+        CancelButton = PanelControls.Button("Cancel", "Close without sorting (Esc)", Hide);
+
+        Rows.Add(null, new PanelItem(_headersBox, 190), new PanelItem(_addLevel, 90), new PanelItem(_deleteLevel, 100));
+        for (int i = 0; i < MaxLevels; i++)
+        {
+            int level = i;
+            _orders[i] = new ChoiceList<bool>($"Order of level {i + 1}", "Sort order", [(true, "A to Z, 0 to 9"), (false, "Z to A, 9 to 0")]);
+            _orders[i].Chosen += ascending => _levels[level].Ascending = ascending;
+            _slots[i] = new ColumnSlot();
+            _rows[i] = Rows.Add(i == 0 ? "Sort by" : "Then by", new PanelItem(_slots[i], Arrange: _slots[i].Arrange), new PanelItem(_orders[i].Element, 150, _orders[i].Arrange));
+        }
+
+        AddAction(SortButton, 90);
+        AddAction(CancelButton, 90, atEnd: true);
+        _headersBox.IsChecked = true;
+        _headersBox.CheckStateChanged += (_, _) => RefreshColumns();
+    }
+
+    public CellRangeAddress CurrentRange { get; private set; }
+    public bool HasHeaders => _headersBox.IsChecked == true;
     public IReadOnlyList<SortLevelItem> Levels => _levels;
+    public StandardButton SortButton { get; }
+    public StandardButton CancelButton { get; }
+    public StandardButton AddLevelButton => _addLevel;
+    public StandardButton DeleteLevelButton => _deleteLevel;
+    public StandardCheckBox HeadersBox => _headersBox;
+
+    /// <summary>The column list of a sort level.</summary>
+    public ChoiceList<int> ColumnList(int level) => _columns[level];
+
+    /// <summary>The order list of a sort level.</summary>
+    public ChoiceList<bool> OrderList(int level) => _orders[level];
 
     public event Action? SortApplied;
     public event Action? CloseRequested;
 
-    public SortDialog()
-    {
-        AccessibleName = "Sort Dialog";
-        Focusable = true;
-
-        _titleLabel = new StandardLabel
-        {
-            Text = "Sort",
-            Font = new BFontStyle("Segoe UI", 12, BFontWeight.Bold),
-            Foreground = CellsPalette.Title,
-        };
-
-        _closeButton = new StandardButton
-        {
-            Text = "\u2715",
-            Font = new BFontStyle("Segoe UI", 10),
-            CornerRadius = 3,
-            Background = CellsPalette.Surface,
-            BorderColor = BColor.Transparent,
-            Foreground = CellsPalette.Muted,
-            PaddingX = 4,
-            PaddingY = 1,
-        };
-        _closeButton.Clicked += (_, _) => Hide();
-
-        _addLevelButton = new StandardButton
-        {
-            Text = "+ Add Level",
-            Font = new BFontStyle("Segoe UI", 9.5),
-            CornerRadius = 3,
-            Background = CellsPalette.ToolbarButton,
-            BorderColor = CellsPalette.WindowBorder,
-            Foreground = CellsPalette.Title,
-            PaddingX = 8,
-            PaddingY = 2,
-        };
-        _addLevelButton.Clicked += (_, _) => AddLevel();
-
-        _deleteLevelButton = new StandardButton
-        {
-            Text = "\u2212 Delete Level",
-            Font = new BFontStyle("Segoe UI", 9.5),
-            CornerRadius = 3,
-            Background = CellsPalette.ToolbarButton,
-            BorderColor = CellsPalette.WindowBorder,
-            Foreground = CellsPalette.Title,
-            PaddingX = 8,
-            PaddingY = 2,
-        };
-        _deleteLevelButton.Clicked += (_, _) => DeleteLevel();
-
-        _hasHeadersButton = new StandardButton
-        {
-            Text = "\u2611 My data has headers",
-            Font = new BFontStyle("Segoe UI", 9.5),
-            CornerRadius = 3,
-            Background = CellsPalette.Surface,
-            BorderColor = CellsPalette.WindowBorder,
-            Foreground = CellsPalette.Title,
-            PaddingX = 8,
-            PaddingY = 2,
-        };
-        _hasHeadersButton.Clicked += (_, _) => ToggleHeaders();
-
-        _okButton = new StandardButton
-        {
-            Text = "Sort",
-            Font = new BFontStyle("Segoe UI", 10, BFontWeight.SemiBold),
-            CornerRadius = 3,
-            Background = CellsPalette.ToolbarButton,
-            BorderColor = CellsPalette.WindowBorder,
-            Foreground = CellsPalette.Title,
-            PaddingX = 16,
-            PaddingY = 3,
-        };
-        _okButton.Clicked += (_, _) => ApplySort();
-
-        _cancelButton = new StandardButton
-        {
-            Text = "Cancel",
-            Font = new BFontStyle("Segoe UI", 10),
-            CornerRadius = 3,
-            Background = CellsPalette.Surface,
-            BorderColor = CellsPalette.WindowBorder,
-            Foreground = CellsPalette.Title,
-            PaddingX = 12,
-            PaddingY = 3,
-        };
-        _cancelButton.Clicked += (_, _) => Hide();
-
-        AddChild(_titleLabel);
-        AddChild(_closeButton);
-        AddChild(_addLevelButton);
-        AddChild(_deleteLevelButton);
-        AddChild(_hasHeadersButton);
-        AddChild(_okButton);
-        AddChild(_cancelButton);
-    }
+    private protected override UiElement InitialFocus => _columns[0].Element;
 
     public void Show(SheetModel sheet, CellRangeAddress range)
     {
-        _sheet = sheet;
-        _range = range;
-        _hasHeaders = true;
-        _hasHeadersButton.Text = "\u2611 My data has headers";
-
+        CurrentRange = range;
         _levels.Clear();
-        _levels.Add(new SortLevelItem
-        {
-            ColumnIndex = range.Start.Column,
-            Ascending = true,
-        });
-
-        _isVisible = true;
-        Invalidate(UiInvalidationKind.Measure | UiInvalidationKind.Arrange | UiInvalidationKind.Render);
+        _levels.Add(new SortLevelItem { ColumnIndex = range.Start.Column, Ascending = true });
+        _headersBox.IsChecked = true;
+        _sheet = sheet;
+        RefreshColumns();
+        Open(sheet, $"Sort {CellRanges.Describe(range)}");
     }
 
-    public void Hide()
-    {
-        if (!_isVisible)
-            return;
-
-        _isVisible = false;
-        Invalidate(UiInvalidationKind.Measure | UiInvalidationKind.Arrange | UiInvalidationKind.Render);
-        CloseRequested?.Invoke();
-    }
+    private SheetModel? _sheet;
 
     private void AddLevel()
     {
-        if (_levels.Count >= MaxLevels || _range.End.Column < _range.Start.Column)
+        int columns = CurrentRange.EndCol - CurrentRange.StartCol + 1;
+        if (_levels.Count >= Math.Min(MaxLevels, columns))
             return;
 
-        int nextCol = _range.Start.Column;
-        for (int c = _range.Start.Column; c <= _range.End.Column; c++)
-        {
-            if (!_levels.Any(lvl => lvl.ColumnIndex == c))
-            {
-                nextCol = c;
-                break;
-            }
-        }
-
-        _levels.Add(new SortLevelItem
-        {
-            ColumnIndex = nextCol,
-            Ascending = true,
-        });
-
-        Invalidate(UiInvalidationKind.Render);
+        int next = Enumerable.Range(CurrentRange.StartCol, columns).First(c => _levels.TrueForAll(l => l.ColumnIndex != c));
+        _levels.Add(new SortLevelItem { ColumnIndex = next, Ascending = true });
+        RefreshColumns();
+        FocusField(_columns[_levels.Count - 1].Element);
     }
 
     private void DeleteLevel()
     {
-        if (_levels.Count > 1)
-        {
-            _levels.RemoveAt(_levels.Count - 1);
-            Invalidate(UiInvalidationKind.Render);
-        }
+        if (_levels.Count <= 1)
+            return;
+
+        _levels.RemoveAt(_levels.Count - 1);
+        RefreshColumns();
     }
 
-    private void ToggleHeaders()
+    /// <summary>Shows one line per level. The lists are made again because headers decide what the columns are called.</summary>
+    private void RefreshColumns()
     {
-        _hasHeaders = !_hasHeaders;
-        _hasHeadersButton.Text = _hasHeaders ? "\u2611 My data has headers" : "\u2610 My data has headers";
-        Invalidate(UiInvalidationKind.Render);
-    }
-
-    private void ApplySort()
-    {
-        if (_sheet is not null && _levels.Count > 0)
+        for (int i = 0; i < MaxLevels; i++)
         {
-            var keys = _levels.Select(lvl => new SortKey(lvl.ColumnIndex, lvl.Ascending)).ToList();
-            TableSortEngine.SortRange(_sheet, _range, keys, _hasHeaders);
-            SortApplied?.Invoke();
+            bool used = i < _levels.Count;
+            if (_columns[i] is null || used)
+            {
+                int level = i;
+                bool hadFocus = _columns[i] is not null && Session?.FocusedElement == _columns[i].Element;
+                _columns[i] = new ChoiceList<int>($"Column of level {i + 1}", "Column to sort by",
+                    Enumerable.Range(CurrentRange.StartCol, CurrentRange.EndCol - CurrentRange.StartCol + 1).Take(MaxListedColumns).Select(c => (c, GetColumnTitle(c))));
+                _columns[i].Chosen += column => _levels[level].ColumnIndex = column;
+                _slots[i].Show(_columns[i]);
+                if (hadFocus) _columns[i].Element.Focus();
+            }
+
+            _rows[i].Show(used);
+            if (used)
+            {
+                _columns[i].Show(_levels[i].ColumnIndex);
+                _orders[i].Show(_levels[i].Ascending);
+            }
         }
 
+        int columns = CurrentRange.EndCol - CurrentRange.StartCol + 1;
+        _addLevel.IsEnabled = _levels.Count < Math.Min(MaxLevels, columns);
+        _deleteLevel.IsEnabled = _levels.Count > 1;
+        Invalidate(UiInvalidationKind.Measure | UiInvalidationKind.Arrange | UiInvalidationKind.Render);
+    }
+
+    // The toolkit's list does not scroll. More columns than this cannot be shown in the smallest supported window.
+    private const int MaxListedColumns = 24;
+
+    private protected override object CaptureState() =>
+        (HasHeaders, string.Join(',', _levels.Select(l => $"{l.ColumnIndex}{(l.Ascending ? '+' : '-')}")));
+
+    private protected override void Submit() => ApplySort();
+    private protected override void OnClosed() => CloseRequested?.Invoke();
+
+    public void ApplySort()
+    {
+        if (!CheckTarget())
+            return;
+
+        try
+        {
+            var keys = _levels.Select(l => new SortKey(l.ColumnIndex, l.Ascending)).ToList();
+            Change("Sort", () => TableSortEngine.SortRange(TargetSheet!, CurrentRange, keys, HasHeaders));
+        }
+        catch (InvalidOperationException error)
+        {
+            ShowError(error.Message, null);
+            return;
+        }
+
+        SortApplied?.Invoke();
         Hide();
     }
 
     public string GetColumnTitle(int columnIndex)
     {
-        if (_hasHeaders && _sheet is not null && _range.Start.Row <= _range.End.Row)
-        {
-            string headerVal = _sheet[_range.Start.Row, columnIndex];
-            if (!string.IsNullOrWhiteSpace(headerVal))
-            {
-                return headerVal.Length > 16 ? headerVal.Substring(0, 14) + "..." : headerVal;
-            }
-        }
-
-        return $"Column {CellAddress.ColumnToLetters(columnIndex)}";
+        string letters = CellAddress.ColumnToLetters(columnIndex);
+        string header = HasHeaders && _sheet is not null && columnIndex < _sheet.ColumnCount && CurrentRange.StartRow < _sheet.RowCount
+            ? _sheet[CurrentRange.StartRow, columnIndex] : string.Empty;
+        return string.IsNullOrWhiteSpace(header) ? $"Column {letters}" : header.Length > 24 ? header[..22] + "…" : header;
     }
 
-    protected override BSize MeasureCore(BSize availableSize)
+    /// <summary>Holds the current column list of one level.</summary>
+    private sealed class ColumnSlot : UiElement
     {
-        if (!_isVisible)
-            return BSize.Empty;
+        private ChoiceList<int>? _list;
 
-        _titleLabel.Measure(new BSize(120, 24));
-        _closeButton.Measure(new BSize(20, 20));
-        _addLevelButton.Measure(new BSize(90, 24));
-        _deleteLevelButton.Measure(new BSize(100, 24));
-        _hasHeadersButton.Measure(new BSize(170, 24));
-        _okButton.Measure(new BSize(75, 26));
-        _cancelButton.Measure(new BSize(75, 26));
-
-        return new BSize(DialogWidth, DialogHeight);
-    }
-
-    protected override void ArrangeCore(BRect finalRect)
-    {
-        base.ArrangeCore(finalRect);
-        if (!_isVisible)
-            return;
-
-        // Title and close
-        _titleLabel.Arrange(new BRect(finalRect.X + 16, finalRect.Y + 12, 120, 24));
-        _closeButton.Arrange(new BRect(finalRect.Right - 28, finalRect.Y + 12, 20, 20));
-
-        // Toolbar
-        double toolY = finalRect.Y + 44;
-        _addLevelButton.Arrange(new BRect(finalRect.X + 16, toolY, 90, 24));
-        _deleteLevelButton.Arrange(new BRect(finalRect.X + 112, toolY, 100, 24));
-        _hasHeadersButton.Arrange(new BRect(finalRect.Right - 186, toolY, 170, 24));
-
-        // Footer
-        double footerY = finalRect.Bottom - 36;
-        _cancelButton.Arrange(new BRect(finalRect.Right - 88, footerY, 72, 26));
-        _okButton.Arrange(new BRect(finalRect.Right - 168, footerY, 72, 26));
-    }
-
-    protected override bool OnInput(UiInputEvent input)
-    {
-        if (!_isVisible)
-            return false;
-
-        if (input.Kind == UiInputEventKind.KeyboardKey && input.KeyTransition == KeyboardKeyTransition.Down)
+        public void Show(ChoiceList<int> list)
         {
-            if (input.NativeKeyCode == 27 || string.Equals(input.KeyName, "Escape", StringComparison.OrdinalIgnoreCase))
-            {
-                Hide();
-                return true;
-            }
-            if (input.NativeKeyCode == 13 || string.Equals(input.KeyName, "Enter", StringComparison.OrdinalIgnoreCase))
-            {
-                ApplySort();
-                return true;
-            }
+            if (_list is not null)
+                RemoveChild(_list.Element);
+            _list = list;
+            AddChild(list.Element);
         }
 
-        if (input.Kind == UiInputEventKind.PointerMove)
-        {
-            UpdateHover(input.Position);
-            return true;
-        }
-
-        if (input.Kind == UiInputEventKind.PointerButton &&
-            input.MouseButton == MouseButton.Left &&
-            input.MouseButtonTransition == MouseButtonTransition.Down)
-        {
-            if (!Bounds.Contains(input.Position))
-                return false;
-
-            // Check if clicking child buttons
-            if (_closeButton.Bounds.Contains(input.Position) ||
-                _addLevelButton.Bounds.Contains(input.Position) ||
-                _deleteLevelButton.Bounds.Contains(input.Position) ||
-                _hasHeadersButton.Bounds.Contains(input.Position) ||
-                _okButton.Bounds.Contains(input.Position) ||
-                _cancelButton.Bounds.Contains(input.Position))
-            {
-                return base.OnInput(input);
-            }
-
-            // Check sort level items
-            double tableY = Bounds.Y + 80;
-            double rowY = tableY + 22;
-
-            for (int i = 0; i < _levels.Count; i++)
-            {
-                var colBtnRect = new BRect(Bounds.X + 80, rowY, 130, 22);
-                if (colBtnRect.Contains(input.Position))
-                {
-                    // Cycle to next column in range
-                    int cur = _levels[i].ColumnIndex;
-                    int next = cur + 1;
-                    if (next > _range.End.Column)
-                        next = _range.Start.Column;
-                    _levels[i].ColumnIndex = next;
-                    Invalidate(UiInvalidationKind.Render);
-                    return true;
-                }
-
-                var orderBtnRect = new BRect(Bounds.X + 285, rowY, 120, 22);
-                if (orderBtnRect.Contains(input.Position))
-                {
-                    // Toggle Ascending / Descending
-                    _levels[i].Ascending = !_levels[i].Ascending;
-                    Invalidate(UiInvalidationKind.Render);
-                    return true;
-                }
-
-                rowY += LevelRowHeight;
-            }
-
-            return true;
-        }
-
-        return base.OnInput(input);
-    }
-
-    private void UpdateHover(BPoint pos)
-    {
-        int oldCol = _hoveredColLevel;
-        int oldOrder = _hoveredOrderLevel;
-
-        _hoveredColLevel = -1;
-        _hoveredOrderLevel = -1;
-
-        if (Bounds.Contains(pos))
-        {
-            double tableY = Bounds.Y + 80;
-            double rowY = tableY + 22;
-
-            for (int i = 0; i < _levels.Count; i++)
-            {
-                var colBtnRect = new BRect(Bounds.X + 80, rowY, 130, 22);
-                if (colBtnRect.Contains(pos))
-                {
-                    _hoveredColLevel = i;
-                    break;
-                }
-
-                var orderBtnRect = new BRect(Bounds.X + 285, rowY, 120, 22);
-                if (orderBtnRect.Contains(pos))
-                {
-                    _hoveredOrderLevel = i;
-                    break;
-                }
-
-                rowY += LevelRowHeight;
-            }
-        }
-
-        if (oldCol != _hoveredColLevel || oldOrder != _hoveredOrderLevel)
-        {
-            Invalidate(UiInvalidationKind.Render);
-        }
-    }
-
-    protected override void RenderCore(UiRenderContext context)
-    {
-        if (!_isVisible)
-            return;
-
-        var list = context.RenderList;
-
-        // Shadow & dialog surface
-        list.FillRect(new BRect(Bounds.X + 2, Bounds.Y + 2, Bounds.Width, Bounds.Height), new BColor(0, 0, 0, 45));
-        list.FillRect(Bounds, CellsPalette.Surface);
-        list.StrokeRect(Bounds, CellsPalette.WindowBorder, 1);
-
-        // Header divider
-        list.FillRect(new BRect(Bounds.X + 16, Bounds.Y + 38, Bounds.Width - 32, 1), CellsPalette.WindowBorder);
-
-        // Levels Table Header
-        double tableY = Bounds.Y + 76;
-        var tableRect = new BRect(Bounds.X + 16, tableY, Bounds.Width - 32, 140);
-        list.FillRect(tableRect, new BColor(255, 255, 255));
-        list.StrokeRect(tableRect, CellsPalette.WindowBorder, 1);
-
-        // Table column headers
-        var headRowRect = new BRect(tableRect.X, tableRect.Y, tableRect.Width, 22);
-        list.FillRect(headRowRect, new BColor(245, 245, 245));
-        list.StrokeRect(headRowRect, CellsPalette.WindowBorder, 1);
-
-        list.DrawText(new BTextRun("Level", _boldFont, CellsPalette.Title), new BPoint(tableRect.X + 10, tableRect.Y + 4));
-        list.DrawText(new BTextRun("Column", _boldFont, CellsPalette.Title), new BPoint(Bounds.X + 80, tableRect.Y + 4));
-        list.DrawText(new BTextRun("Sort On", _boldFont, CellsPalette.Title), new BPoint(Bounds.X + 220, tableRect.Y + 4));
-        list.DrawText(new BTextRun("Order", _boldFont, CellsPalette.Title), new BPoint(Bounds.X + 285, tableRect.Y + 4));
-
-        // Render each sort level row
-        double rowY = tableY + 24;
-        for (int i = 0; i < _levels.Count; i++)
-        {
-            var level = _levels[i];
-            string levelLabel = i == 0 ? "Sort by" : "Then by";
-            list.DrawText(new BTextRun(levelLabel, _labelFont, CellsPalette.Title), new BPoint(tableRect.X + 10, rowY + 3));
-
-            // Column selector pill
-            var colBtnRect = new BRect(Bounds.X + 80, rowY, 130, 22);
-            var colBg = (_hoveredColLevel == i) ? new BColor(220, 235, 252) : new BColor(248, 248, 248);
-            list.FillRect(colBtnRect, colBg);
-            list.StrokeRect(colBtnRect, CellsPalette.WindowBorder, 1);
-            string colText = GetColumnTitle(level.ColumnIndex);
-            list.DrawText(new BTextRun(colText + " \u25be", _colFont, CellsPalette.Title), new BPoint(colBtnRect.X + 6, rowY + 3));
-
-            // Sort on: Cell Values
-            list.DrawText(new BTextRun("Cell Values", _labelFont, CellsPalette.Muted), new BPoint(Bounds.X + 220, rowY + 3));
-
-            // Order selector pill
-            var orderBtnRect = new BRect(Bounds.X + 285, rowY, 120, 22);
-            var orderBg = (_hoveredOrderLevel == i) ? new BColor(220, 235, 252) : new BColor(248, 248, 248);
-            list.FillRect(orderBtnRect, orderBg);
-            list.StrokeRect(orderBtnRect, CellsPalette.WindowBorder, 1);
-            string orderText = level.Ascending ? "A to Z \u25be" : "Z to A \u25be";
-            list.DrawText(new BTextRun(orderText, _labelFont, CellsPalette.Title), new BPoint(orderBtnRect.X + 6, rowY + 3));
-
-            rowY += LevelRowHeight;
-        }
-
-        // Footer divider
-        double footerDivY = Bounds.Bottom - 48;
-        list.FillRect(new BRect(Bounds.X + 16, footerDivY, Bounds.Width - 32, 1), CellsPalette.WindowBorder);
+        protected override BSize MeasureCore(BSize availableSize) => _list?.Element.Measure(availableSize) ?? default;
+        protected override void ArrangeCore(BRect finalRect) => _list?.Arrange(finalRect);
     }
 
     public sealed class SortLevelItem

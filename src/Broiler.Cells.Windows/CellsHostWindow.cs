@@ -10,7 +10,9 @@ using Broiler.Graphics.RenderList;
 using Broiler.Graphics.Resources;
 using Broiler.Graphics.Windowing;
 using Broiler.Graphics.Windows;
+using Broiler.Hosting.Windows.Accessibility;
 using Broiler.Input.Keyboard;
+using Broiler.Native.Windows;
 using Broiler.UI;
 using Broiler.UI.Standard;
 
@@ -37,9 +39,15 @@ namespace Broiler.Cells.Windows;
 internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindowChromeHost,
     IUiWindowHost, IUiClipboardHost, IUiTextInputHost, IUiImageHost
 {
+    private const int DefaultWidth = 640, DefaultHeight = 420;
+
     private readonly CellsUiHost _host;
     private readonly Func<BWindow, UiHostWindowRequest, IUiHostWindow> _createDialogWindow;
+    private readonly BWindow? _owner;
+    private readonly bool _isModal;
+    private readonly BRect _placement;
     private UiSession? _session;
+    private WindowsAutomationBridge? _automation;
 
 #pragma warning disable CS0618
     private readonly StandardLegacyGraphicsInputAdapter _legacyInput = new("broiler-cells-dialog");
@@ -54,10 +62,8 @@ internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindow
         : base(new BWindowOptions
         {
             Title = string.IsNullOrWhiteSpace(request.Title) ? "Broiler Cells" : request.Title,
-            ClientWidth = ToClientExtent(request.Placement.Width, 640),
-            ClientHeight = ToClientExtent(request.Placement.Height, 420),
-            Left = request.Placement.IsEmpty ? null : request.Placement.X,
-            Top = request.Placement.IsEmpty ? null : request.Placement.Y,
+            ClientWidth = ToClientExtent(request.Placement.Width, DefaultWidth),
+            ClientHeight = ToClientExtent(request.Placement.Height, DefaultHeight),
             ClearColor = CellsView.Canvas,
             RenderOptions = new BRenderOptions(Antialias: true, VSync: true, SubpixelText: true),
             OwnsMessageLoop = false,
@@ -72,6 +78,9 @@ internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindow
         })
     {
         _createDialogWindow = createDialogWindow;
+        _owner = owner;
+        _isModal = request.IsModal;
+        _placement = request.Placement;
         _host = new CellsUiHost(
             () => ClientSize,
             () => DpiScale,
@@ -103,15 +112,79 @@ internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindow
     public void Bind(UiSession session)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
+
+        // For a screen reader, this window is as separate as it is for Windows. Without a bridge of its own, its title is
+        // all there is to read.
+        _automation = new WindowsAutomationBridge(RenderNativeHandle, session, session.Roots[0], () => DpiScale);
         InvalidateIfAlive();
     }
+
+    protected override void OnCreated()
+    {
+        base.OnCreated();
+        MoveToPlace();
+
+        // Windows then leads clicks, Alt+Tab and the taskbar to the dialog. Otherwise the window behind it would take the
+        // keyboard and do nothing with it.
+        BlockOwner(true);
+    }
+
+    /// <summary>
+    /// Goes to the place in the owner that the dialog asked for, or to the middle of it. A window is created for the scaling
+    /// that Windows started with. The owner may have another one by now, on another monitor or after a change in the settings.
+    /// </summary>
+    private void MoveToPlace()
+    {
+        var origin = default(WindowNative.POINT);
+        var monitor = new WindowNative.MONITORINFO { CbSize = (uint)Marshal.SizeOf<WindowNative.MONITORINFO>() };
+        if (_owner is not { NativeHandle: not 0 } owner || !WindowNative.ClientToScreen(owner.NativeHandle, ref origin)
+            || !WindowNative.GetMonitorInfo(WindowNative.MonitorFromWindow(owner.NativeHandle, WindowNative.MonitorDefaultToNearest), ref monitor))
+            return;
+
+        var place = _placement.IsEmpty
+            ? new BRect((owner.ClientSize.Width - DefaultWidth) / 2, (owner.ClientSize.Height - DefaultHeight) / 2, DefaultWidth, DefaultHeight)
+            : _placement;
+        var (x, y, width, height) = FindPlace(place, origin.X, origin.Y, owner.DpiScale, monitor.RcWork);
+
+        // On another monitor, the first call changes the scaling and with it the size. The second one corrects that.
+        for (int i = 0; i < 2; i++)
+            _ = WindowNative.SetWindowPos(NativeHandle, 0, x, y, width, height, WindowNative.SwpNoZOrder | WindowNative.SwpNoActivate);
+    }
+
+    /// <summary>Turns a place in the owner into pixels on the screen, and keeps it on the monitor as far as it fits.</summary>
+    internal static (int X, int Y, int Width, int Height) FindPlace(BRect place, int originX, int originY, double scale, WindowNative.RECT monitor)
+    {
+        int width = (int)Math.Round(place.Width * scale), height = (int)Math.Round(place.Height * scale);
+        int x = originX + (int)Math.Round(place.X * scale), y = originY + (int)Math.Round(place.Y * scale);
+        return (Math.Max(monitor.Left, Math.Min(x, monitor.Right - width)), Math.Max(monitor.Top, Math.Min(y, monitor.Bottom - height)), width, height);
+    }
+
+    /// <summary>
+    /// Enables the owner while the dialog still exists. Without an enabled window to go back to, Windows would activate
+    /// another program.
+    /// </summary>
+    protected override void CloseCore()
+    {
+        BlockOwner(false);
+        base.CloseCore();
+    }
+
+    private void BlockOwner(bool isBlocked)
+    {
+        if (_isModal && _owner is { IsDisposed: false, NativeHandle: not 0 } owner)
+            _ = EnableWindow(owner.NativeHandle, !isBlocked);
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnableWindow(nint window, [MarshalAs(UnmanagedType.Bool)] bool enable);
 
     public void Activate()
     {
         if (IsDisposed || NativeHandle == IntPtr.Zero)
             return;
 
-        Broiler.Native.Windows.WindowNative.SetForegroundWindow(NativeHandle);
+        WindowNative.SetForegroundWindow(NativeHandle);
         InvalidateIfAlive();
     }
 
@@ -158,6 +231,17 @@ internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindow
 
     protected override void OnResized(BSize clientSize, double dpiScale) => InvalidateIfAlive();
 
+    /// <summary>
+    /// Windows gives the focus to the window itself, but only the surface inside it takes keys. Without this, the keyboard
+    /// would do nothing in a dialog until someone clicks into it.
+    /// </summary>
+    protected override void OnNativeWindowMessage(nint hwnd, uint message, nint wParam, nint lParam)
+    {
+        base.OnNativeWindowMessage(hwnd, message, wParam, lParam);
+        if (hwnd == NativeHandle && message == WindowNative.WmSetFocus && RenderNativeHandle != 0)
+            _ = WindowNative.SetFocus(RenderNativeHandle);
+    }
+
     protected override void OnPointerDown(BPointerEventArgs e) => Dispatch(_legacyInput.FromPointerButton(e));
 
     protected override void OnPointerMove(BPointerEventArgs e) => Dispatch(_legacyInput.FromPointerMove(e));
@@ -174,6 +258,9 @@ internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindow
 
     protected override void Dispose(bool disposing)
     {
+        if (disposing)
+            _automation?.Dispose();
+
         // Destroy the native window when the framework disposes this host window.
         if (disposing && !IsDisposed)
             Close();
@@ -215,7 +302,7 @@ internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindow
         if (_session is null || _session.IsDisposed)
             return;
 
-        if (_session.DispatchInput(input))
+        if (_session.DispatchInput(input) || (!_session.IsDisposed && CellsView.MoveFocusInDialog(_session, input)))
             InvalidateIfAlive();
     }
 

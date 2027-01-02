@@ -109,6 +109,7 @@ public static class AutoFillEngine
 
         bool copyFormat = mode != AutoFillMode.FillWithoutFormatting;
         bool fillFormattingOnly = mode == AutoFillMode.FillFormattingOnly;
+        using var change = sheet.BeginChange("Fill");
 
         if (direction is AutoFillDirection.Down or AutoFillDirection.Up)
         {
@@ -137,6 +138,8 @@ public static class AutoFillEngine
                 }
 
                 FillSlice(sheet, sourceCells, targetCoords, direction, mode, copyFormat, fillFormattingOnly);
+                if (copyFormat || fillFormattingOnly)
+                    FillValidation(sheet, sourceCells, targetCoords);
             }
         }
         else // Right or Left
@@ -166,6 +169,8 @@ public static class AutoFillEngine
                 }
 
                 FillSlice(sheet, sourceCells, targetCoords, direction, mode, copyFormat, fillFormattingOnly);
+                if (copyFormat || fillFormattingOnly)
+                    FillValidation(sheet, sourceCells, targetCoords);
             }
         }
 
@@ -287,7 +292,7 @@ public static class AutoFillEngine
             {
                 var src = sourceCells[k % n];
                 var dst = targetCoords[k];
-                ApplyFormatting(sheet, dst.Row, dst.Col, src.Content, src.Row, src.Col);
+                ApplyFormatting(sheet, dst.Row, dst.Col, src.Content);
             }
             return;
         }
@@ -301,7 +306,7 @@ public static class AutoFillEngine
                 var dst = targetCoords[k];
                 sheet.SetInput(dst.Row, dst.Col, src.Content.Input, CellEntryMode.Auto, force: true);
                 if (copyFormat)
-                    ApplyFormatting(sheet, dst.Row, dst.Col, src.Content, src.Row, src.Col);
+                    ApplyFormatting(sheet, dst.Row, dst.Col, src.Content);
             }
             return;
         }
@@ -326,7 +331,7 @@ public static class AutoFillEngine
                 }
 
                 if (copyFormat)
-                    ApplyFormatting(sheet, dst.Row, dst.Col, src.Content, src.Row, src.Col);
+                    ApplyFormatting(sheet, dst.Row, dst.Col, src.Content);
             }
             return;
         }
@@ -355,7 +360,7 @@ public static class AutoFillEngine
 
                 sheet.SetInput(dst.Row, dst.Col, dayStr, CellEntryMode.Text, force: true);
                 if (copyFormat)
-                    ApplyFormatting(sheet, dst.Row, dst.Col, src.Content, src.Row, src.Col);
+                    ApplyFormatting(sheet, dst.Row, dst.Col, src.Content);
             }
             return;
         }
@@ -384,7 +389,7 @@ public static class AutoFillEngine
 
                 sheet.SetInput(dst.Row, dst.Col, monthStr, CellEntryMode.Text, force: true);
                 if (copyFormat)
-                    ApplyFormatting(sheet, dst.Row, dst.Col, src.Content, src.Row, src.Col);
+                    ApplyFormatting(sheet, dst.Row, dst.Col, src.Content);
             }
             return;
         }
@@ -411,7 +416,7 @@ public static class AutoFillEngine
 
                 sheet.SetInput(dst.Row, dst.Col, dateStr, CellEntryMode.Date, force: true);
                 if (copyFormat)
-                    ApplyFormatting(sheet, dst.Row, dst.Col, src.Content, src.Row, src.Col);
+                    ApplyFormatting(sheet, dst.Row, dst.Col, src.Content);
             }
             return;
         }
@@ -439,7 +444,7 @@ public static class AutoFillEngine
 
                 sheet.SetInput(dst.Row, dst.Col, text, CellEntryMode.Auto, force: true);
                 if (copyFormat)
-                    ApplyFormatting(sheet, dst.Row, dst.Col, src.Content, src.Row, src.Col);
+                    ApplyFormatting(sheet, dst.Row, dst.Col, src.Content);
             }
             return;
         }
@@ -456,7 +461,7 @@ public static class AutoFillEngine
                     var dst = targetCoords[k];
                     sheet.SetInput(dst.Row, dst.Col, src.Content.Input, CellEntryMode.Number, force: true);
                     if (copyFormat)
-                        ApplyFormatting(sheet, dst.Row, dst.Col, src.Content, src.Row, src.Col);
+                        ApplyFormatting(sheet, dst.Row, dst.Col, src.Content);
                 }
                 return;
             }
@@ -480,7 +485,7 @@ public static class AutoFillEngine
 
                 sheet.SetInput(dst.Row, dst.Col, numStr, CellEntryMode.Number, force: true);
                 if (copyFormat)
-                    ApplyFormatting(sheet, dst.Row, dst.Col, src.Content, src.Row, src.Col);
+                    ApplyFormatting(sheet, dst.Row, dst.Col, src.Content);
             }
             return;
         }
@@ -492,12 +497,13 @@ public static class AutoFillEngine
             var dst = targetCoords[k];
             sheet.SetInput(dst.Row, dst.Col, src.Content.Input, CellEntryMode.Auto, force: true);
             if (copyFormat)
-                ApplyFormatting(sheet, dst.Row, dst.Col, src.Content, src.Row, src.Col);
+                ApplyFormatting(sheet, dst.Row, dst.Col, src.Content);
         }
     }
 
-    private static void ApplyFormatting(SheetModel sheet, int targetRow, int targetCol, CellContent sourceContent, int srcRow, int srcCol)
+    private static void ApplyFormatting(SheetModel sheet, int targetRow, int targetCol, CellContent sourceContent)
     {
+        if (sheet.IsCoveredCell(targetRow, targetCol)) return;
         sheet.SetCellFont(targetRow, targetCol, sourceContent.Font);
         sheet.SetCellShading(targetRow, targetCol, sourceContent.Shading);
         sheet.SetCellBorders(targetRow, targetCol, sourceContent.Borders);
@@ -505,18 +511,28 @@ public static class AutoFillEngine
         sheet.SetCellVerticalAlignment(targetRow, targetCol, sourceContent.VerticalAlignment);
         sheet.SetCellWrapText(targetRow, targetCol, sourceContent.WrapText);
         sheet.SetNumberFormat(targetRow, targetCol, sourceContent.NumberFormat);
+    }
 
-        // Propagate data validation if present
-        if (sheet.GetDataValidation(srcRow, srcCol) is { } dv)
+    /// <summary>Validates the filled cells like their source cells.</summary>
+    private static void FillValidation(SheetModel sheet, List<(int Row, int Col, CellContent Content)> sourceCells, List<(int Row, int Col)> targetCoords)
+    {
+        if (targetCoords.Count == 0)
+            return;
+
+        // The usual case is one rule for the whole slice, which then stays one range however long the fill is.
+        var rule = sheet.GetDataValidation(sourceCells[0].Row, sourceCells[0].Col);
+        if (sourceCells.TrueForAll(s => ReferenceEquals(sheet.GetDataValidation(s.Row, s.Col), rule)))
         {
-            var targetAddr = new CellAddress(targetRow, targetCol);
-            bool alreadyCovered = dv.Ranges.Any(r => r.Contains(targetAddr));
-            if (!alreadyCovered)
-            {
-                var newRanges = new List<CellRangeAddress>(dv.Ranges) { new(targetAddr, targetAddr) };
-                sheet.RemoveDataValidation(dv);
-                sheet.AddDataValidation(dv with { Ranges = newRanges });
-            }
+            sheet.ExtendDataValidation(sourceCells[0].Row, sourceCells[0].Col, new CellRangeAddress(
+                new CellAddress(targetCoords[0].Row, targetCoords[0].Col), new CellAddress(targetCoords[^1].Row, targetCoords[^1].Col)));
+            return;
+        }
+
+        for (int k = 0; k < targetCoords.Count; k++)
+        {
+            var source = sourceCells[k % sourceCells.Count];
+            var target = new CellAddress(targetCoords[k].Row, targetCoords[k].Col);
+            sheet.ExtendDataValidation(source.Row, source.Col, new CellRangeAddress(target, target));
         }
     }
 

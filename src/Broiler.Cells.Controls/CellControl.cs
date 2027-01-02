@@ -36,7 +36,6 @@ public sealed class CellControl : UiElement, IStandardThemedControl
         ArgumentNullException.ThrowIfNull(sheet);
         _areHeadersVisible = areHeadersVisible;
         AccessibleName = "Sheet control";
-        ToolTipText = "Spreadsheet grid";
         _grid = new CellGrid(sheet, isEditingEnabled) { AreHeadersVisible = areHeadersVisible };
         _grid.SelectedCellChanged += (_, pos) => SelectedCellChanged?.Invoke(this, pos);
         _grid.CellCommitted += (_, args) => CellCommitted?.Invoke(this, args);
@@ -199,7 +198,7 @@ public sealed class CellControl : UiElement, IStandardThemedControl
     public void SelectRow(int row, bool extend = false, bool toggle = false) => _grid.SelectRow(row, extend, toggle);
     public void SelectColumn(int column, bool extend = false, bool toggle = false) => _grid.SelectColumn(column, extend, toggle);
     public void StartEditing(string initialText) => _grid.StartEditing(initialText);
-    public void CommitEdit() => _grid.CommitEdit();
+    public bool CommitEdit() => _grid.CommitEdit();
     public void CancelEdit() => _grid.CancelEdit();
     public void SetCellValue(CellPosition position, string value) => _grid.SetCellValue(position, value);
     public void SetCellValue(int row, int column, string value) => _grid.SetCellValue(new CellPosition(row, column), value);
@@ -250,13 +249,13 @@ public sealed class CellControl : UiElement, IStandardThemedControl
         if (sel is null) return;
         for (int r = sel.Value.StartRow; r <= sel.Value.EndRow; r++)
         {
-            var groups = Sheet.GetRowGroups().Where(g => (r >= g.Start && r <= g.End) || (Sheet.SummaryRowsBelow ? g.End + 1 == r : g.Start - 1 == r));
+            var groups = Sheet.GetRowGroups().Where(g => (r >= g.Start && r <= g.End) || Sheet.GetSummaryRow(g.Start, g.End) == r);
             foreach (var g in groups)
                 Sheet.SetRowGroupCollapsed(g.Start, g.End, g.Level, false);
         }
         for (int c = sel.Value.StartCol; c <= sel.Value.EndCol; c++)
         {
-            var groups = Sheet.GetColumnGroups().Where(g => (c >= g.Start && c <= g.End) || (Sheet.SummaryColumnsRight ? g.End + 1 == c : g.Start - 1 == c));
+            var groups = Sheet.GetColumnGroups().Where(g => (c >= g.Start && c <= g.End) || Sheet.GetSummaryColumn(g.Start, g.End) == c);
             foreach (var g in groups)
                 Sheet.SetColumnGroupCollapsed(g.Start, g.End, g.Level, false);
         }
@@ -269,13 +268,13 @@ public sealed class CellControl : UiElement, IStandardThemedControl
         if (sel is null) return;
         for (int r = sel.Value.StartRow; r <= sel.Value.EndRow; r++)
         {
-            var groups = Sheet.GetRowGroups().Where(g => (r >= g.Start && r <= g.End) || (Sheet.SummaryRowsBelow ? g.End + 1 == r : g.Start - 1 == r));
+            var groups = Sheet.GetRowGroups().Where(g => (r >= g.Start && r <= g.End) || Sheet.GetSummaryRow(g.Start, g.End) == r);
             foreach (var g in groups)
                 Sheet.SetRowGroupCollapsed(g.Start, g.End, g.Level, true);
         }
         for (int c = sel.Value.StartCol; c <= sel.Value.EndCol; c++)
         {
-            var groups = Sheet.GetColumnGroups().Where(g => (c >= g.Start && c <= g.End) || (Sheet.SummaryColumnsRight ? g.End + 1 == c : g.Start - 1 == c));
+            var groups = Sheet.GetColumnGroups().Where(g => (c >= g.Start && c <= g.End) || Sheet.GetSummaryColumn(g.Start, g.End) == c);
             foreach (var g in groups)
                 Sheet.SetColumnGroupCollapsed(g.Start, g.End, g.Level, true);
         }
@@ -297,75 +296,39 @@ public sealed class CellControl : UiElement, IStandardThemedControl
         if (args.IsHandled)
             return true;
 
-        if (hyperlink.IsInternal)
-        {
-            return TryNavigateInternalReference(hyperlink.Target);
-        }
-
-        return false;
-    }
-
-    private bool TryNavigateInternalReference(string target)
-    {
-        if (string.IsNullOrWhiteSpace(target))
+        if (!TryResolve(hyperlink, out var sheet, out var cell) || !TryShowSheet(sheet))
             return false;
 
-        string raw = target.Trim().TrimStart('#').Trim();
-        string? sheetName = null;
-        string cellRef = raw;
+        SelectCell(cell);
+        ScrollCellIntoView(cell);
+        return true;
+    }
 
-        int bangIdx = raw.IndexOf('!');
-        if (bangIdx >= 0)
-        {
-            sheetName = raw[..bangIdx].Trim().Trim('\'');
-            cellRef = raw[(bangIdx + 1)..].Trim();
-        }
-        else if (raw.Contains('.') && !CellAddress.TryParse(raw, out _))
-        {
-            int dotIdx = raw.LastIndexOf('.');
-            sheetName = raw[..dotIdx].Trim().Trim('\'');
-            cellRef = raw[(dotIdx + 1)..].Trim();
-        }
+    /// <summary>Finds the worksheet and the cell that a link inside the workbook leads to.</summary>
+    public bool TryResolve(CellHyperlink hyperlink, out SheetModel sheet, out CellPosition cell)
+    {
+        ArgumentNullException.ThrowIfNull(hyperlink);
+        return CellLinks.TryFindPlace(hyperlink.Target, Sheet, out sheet, out cell);
+    }
 
-        if (CellAddress.TryParse(cellRef, out var cellAddr))
-        {
-            if (!string.IsNullOrEmpty(sheetName))
-            {
-                if (Sheet.Workbook is { } wb)
-                {
-                    if (wb.TryGetSheet(sheetName, out var targetSheet))
-                    {
-                        int sheetIdx = wb.Sheets.ToList().FindIndex(s => ReferenceEquals(s.Sheet, targetSheet));
-                        SetSheet(targetSheet);
-                        if (sheetIdx >= 0)
-                            wb.Select(sheetIdx);
-                    }
-                    else
-                    {
-                        return false;
-                    }
-                }
-            }
-
-            var targetPos = new CellPosition(cellAddr.Row, cellAddr.Column);
-            SelectCell(targetPos);
-            ScrollCellIntoView(targetPos);
+    /// <summary>
+    /// Shows another worksheet of the workbook. Text that is still being typed is finished first. If it is refused, the
+    /// jump does not happen, because the text would be lost.
+    /// </summary>
+    private bool TryShowSheet(SheetModel sheet)
+    {
+        if (ReferenceEquals(sheet, Sheet))
             return true;
-        }
+        if (!CommitEdit())
+            return false;
 
-        if (Sheet.Workbook is { } workbook && workbook.TryGetSheet(raw.Trim('\''), out var matchingSheet))
-        {
-            int sheetIdx = workbook.Sheets.ToList().FindIndex(s => ReferenceEquals(s.Sheet, matchingSheet));
-            SetSheet(matchingSheet);
-            if (sheetIdx >= 0)
-                workbook.Select(sheetIdx);
-            var a1 = new CellPosition(0, 0);
-            SelectCell(a1);
-            ScrollCellIntoView(a1);
-            return true;
-        }
-
-        return false;
+        // The workbook tells everyone who shows it, such as a view with worksheet tabs, which then switches this control
+        // and brings back the selection. Without such a view this control follows by itself.
+        if (sheet.Workbook is { } workbook && workbook.Sheets.ToList().FindIndex(s => ReferenceEquals(s.Sheet, sheet)) is >= 0 and var index)
+            workbook.Select(index);
+        if (!ReferenceEquals(sheet, Sheet))
+            SetSheet(sheet);
+        return true;
     }
 
     /// <summary>
@@ -387,8 +350,8 @@ public sealed class CellControl : UiElement, IStandardThemedControl
 
         double viewX = _scroll.HorizontalOffset;
         double viewY = _scroll.VerticalOffset;
-        double viewWidth = _scroll.Bounds.Width > 0 ? _scroll.Bounds.Width : 600;
-        double viewHeight = _scroll.Bounds.Height > 0 ? _scroll.Bounds.Height : 400;
+        double viewWidth = _scroll.ViewportSize.Width > 0 ? _scroll.ViewportSize.Width : 600; // Without the scrollbars.
+        double viewHeight = _scroll.ViewportSize.Height > 0 ? _scroll.ViewportSize.Height : 400;
 
         int frozenCols = Math.Max(_grid.Sheet.FrozenColumns, _grid.Sheet.SplitColumns);
         double frozenWidth = 0;
@@ -491,14 +454,31 @@ public sealed class CellControl : UiElement, IStandardThemedControl
             _corner.Arrange(new BRect(finalRect.X, finalRect.Y, RowHeaderWidth, ColumnHeaderHeight));
             _columnHeaders.Arrange(new BRect(finalRect.X + RowHeaderWidth, finalRect.Y, contentWidth, ColumnHeaderHeight));
             _rowHeaders.Arrange(new BRect(finalRect.X, finalRect.Y + ColumnHeaderHeight, RowHeaderWidth, contentHeight));
-            _scroll.Arrange(new BRect(finalRect.X + RowHeaderWidth, finalRect.Y + ColumnHeaderHeight, contentWidth, contentHeight));
+            ArrangeCells(new BRect(finalRect.X + RowHeaderWidth, finalRect.Y + ColumnHeaderHeight, contentWidth, contentHeight));
         }
         else
         {
             _corner.Arrange(BRect.Empty);
             _columnHeaders.Arrange(BRect.Empty);
             _rowHeaders.Arrange(BRect.Empty);
-            _scroll.Arrange(finalRect);
+            ArrangeCells(finalRect);
+        }
+    }
+
+    /// <summary>
+    /// Places the cells. When there is less room than before, for example because the keyboard of a phone appears, the active
+    /// cell stays in sight if it was.
+    /// </summary>
+    private void ArrangeCells(BRect bounds)
+    {
+        var before = _scroll.Bounds;
+        var active = (bounds.Height < before.Height || bounds.Width < before.Width) && SelectedCell is { } cell
+            && !_grid.CellBounds(cell.Row, cell.Column).Intersect(before).IsEmpty ? SelectedCell : null;
+        _scroll.Arrange(bounds);
+        if (active is { } position)
+        {
+            ScrollCellIntoView(position);
+            _scroll.Arrange(bounds);
         }
     }
 
@@ -712,6 +692,7 @@ public sealed class CellControl : UiElement, IStandardThemedControl
         private readonly CellControl _control;
         private readonly HeaderSelectionGesture _selection;
         private bool _isDragging;
+        private object? _drag;
         private int _dragColumnIndex = -1;
         private double _dragStartPointer;
         private double _dragStartWidth;
@@ -814,6 +795,7 @@ public sealed class CellControl : UiElement, IStandardThemedControl
                     }
 
                     _isDragging = true;
+                    _drag = new object();
                     _dragColumnIndex = divider;
                     _dragStartPointer = input.Position.X;
                     _dragStartWidth = _control.Grid.GetColumnWidth(divider);
@@ -852,7 +834,7 @@ public sealed class CellControl : UiElement, IStandardThemedControl
             {
                 double delta = input.Position.X - _dragStartPointer;
                 double newWidth = Math.Clamp(_dragStartWidth + delta, CellGrid.MinCellWidth, CellGrid.MaxCellWidth);
-                _control.SetColumnWidth(_dragColumnIndex, newWidth);
+                _control.Grid.SetColumnWidth(_dragColumnIndex, newWidth, _drag);
                 _control.SetCursor(UiCursorShape.ResizeHorizontal);
                 InvalidateRender();
                 return true;
@@ -1001,7 +983,7 @@ public sealed class CellControl : UiElement, IStandardThemedControl
 
                 foreach (var g in groups.Where(grp => grp.Level == lvl))
                 {
-                    int summaryCol = _control.Sheet.SummaryColumnsRight ? g.End + 1 : Math.Max(0, g.Start - 1);
+                    int summaryCol = _control.Sheet.GetSummaryColumn(g.Start, g.End);
                     bool isCollapsed = _control.Sheet.IsColumnGroupCollapsed(g.Start, g.End, g.Level);
 
                     double startLeft = Bounds.X - offsetX + _control.Grid.GetColumnOffset(g.Start);
@@ -1063,6 +1045,7 @@ public sealed class CellControl : UiElement, IStandardThemedControl
         private readonly CellControl _control;
         private readonly HeaderSelectionGesture _selection;
         private bool _isDragging;
+        private object? _drag;
         private int _dragRowIndex = -1;
         private double _dragStartPointer;
         private double _dragStartHeight;
@@ -1165,6 +1148,7 @@ public sealed class CellControl : UiElement, IStandardThemedControl
                     }
 
                     _isDragging = true;
+                    _drag = new object();
                     _dragRowIndex = divider;
                     _dragStartPointer = input.Position.Y;
                     _dragStartHeight = _control.Grid.GetRowHeight(divider);
@@ -1203,7 +1187,7 @@ public sealed class CellControl : UiElement, IStandardThemedControl
             {
                 double delta = input.Position.Y - _dragStartPointer;
                 double newHeight = Math.Clamp(_dragStartHeight + delta, CellGrid.MinCellHeight, CellGrid.MaxCellHeight);
-                _control.SetRowHeight(_dragRowIndex, newHeight);
+                _control.Grid.SetRowHeight(_dragRowIndex, newHeight, _drag);
                 _control.SetCursor(UiCursorShape.ResizeVertical);
                 InvalidateRender();
                 return true;
@@ -1350,7 +1334,7 @@ public sealed class CellControl : UiElement, IStandardThemedControl
 
                 foreach (var g in groups.Where(grp => grp.Level == lvl))
                 {
-                    int summaryRow = _control.Sheet.SummaryRowsBelow ? g.End + 1 : Math.Max(0, g.Start - 1);
+                    int summaryRow = _control.Sheet.GetSummaryRow(g.Start, g.End);
                     bool isCollapsed = _control.Sheet.IsRowGroupCollapsed(g.Start, g.End, g.Level);
 
                     double startTop = Bounds.Y - offsetY + _control.Grid.GetRowOffset(g.Start);

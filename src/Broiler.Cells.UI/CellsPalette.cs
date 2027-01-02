@@ -15,6 +15,7 @@ public static class CellsPalette
     public static readonly BColor Accent = BColor.FromArgb(255, 42, 115, 197);
     public static readonly BColor AccentLight = BColor.FromArgb(255, 220, 235, 252);
     public static readonly BColor WindowBorder = BColor.FromArgb(255, 204, 210, 216);
+    public static readonly BColor PanelBorder = BColor.FromArgb(255, 150, 162, 174);
     public static readonly BColor MenuRule = BColor.FromArgb(255, 218, 224, 230);
     public static readonly BColor MenuPopup = BColor.FromArgb(255, 255, 255, 255);
     public static readonly BColor MenuSelected = BColor.FromArgb(255, 235, 240, 246);

@@ -3,22 +3,21 @@ using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Broiler.Cells.Core;
-using Broiler.UI.Edit.Standard;
 
 namespace Broiler.Cells.WebAssembly;
 
 internal static partial class BrowserCellsApp
 {
-    private static StandardEdit? _observedEditor;
-    private static string? _observedEditorText;
+    private static string? _observedDraft;
 
+    // Only text typed into a cell is work to keep. The field of a panel, such as Find, can have the focus instead.
     private static void ObservePendingEditor()
     {
-        var editor = _app?.Session.FocusedElement as StandardEdit;
-        if (editor is not null && ReferenceEquals(editor, _observedEditor) && editor.Text != _observedEditorText) {
+        string? draft = _app?.CellControl.Grid.Draft;
+        if (draft is not null && draft != _observedDraft) {
             _revision++; _modified = true;
         }
-        _observedEditor = editor; _observedEditorText = editor?.Text;
+        _observedDraft = draft;
     }
 
     internal static string RecoverySnapshot()
@@ -27,8 +26,8 @@ internal static partial class BrowserCellsApp
         if (_app is null) return "";
         var rows = JsonSerializer.Deserialize(SheetSnapshot(), SheetJsonContext.Default.StringArrayArray)!;
         // Pending editor text is part of recovery, without committing or stealing focus.
-        if (_app.Session.FocusedElement is StandardEdit edit && _app.CellControl.SelectedCell is { } cell)
-            rows[cell.Row][cell.Column] = edit.Text;
+        if (_app.CellControl.Grid.Draft is { } draft && _app.CellControl.SelectedCell is { } cell)
+            rows[cell.Row][cell.Column] = draft;
         ValidateRecoveryRows(rows);
         return JsonSerializer.Serialize(new CellsRecoverySnapshot {
             name = _name, payload = JsonSerializer.Serialize(rows, SheetJsonContext.Default.StringArrayArray),

@@ -64,6 +64,9 @@ internal static class LinuxCellsRunner
         await using LinuxInputCoordinator input = new(canUseEvdev, Console.WriteLine, externalPointer: x11Window is not null, applicationName: "Broiler Cells");
         await input.InitializeAsync(cancellationToken).ConfigureAwait(false);
 
+        // The X11 surface remembers a close request for good, so a second press of the close button cannot be noticed after
+        // the first one was answered with Cancel.
+        bool askedToClose = false;
         DateTimeOffset start = DateTimeOffset.UtcNow;
         using PeriodicTimer timer = new(options.OpenWindow ? InteractivePollInterval : OffscreenPollInterval);
         do
@@ -87,6 +90,13 @@ internal static class LinuxCellsRunner
             }
 
             input.Drain(evt => app.Dispatch(evt));
+            if (!askedToClose && x11Window?.IsCloseRequested == true)
+            {
+                askedToClose = true;
+                app.RequestClose();
+                if (!closeRequested)
+                    app.View.ReportStatus("The close button of this window only works once. To close Broiler Cells later, choose File > Exit.");
+            }
 
             if (host.IsInvalidated || processedWindowEvents)
             {
@@ -103,7 +113,6 @@ internal static class LinuxCellsRunner
             }
         }
         while (!closeRequested &&
-               (x11Window is null || !x11Window.IsCloseRequested) &&
                await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false));
 
         await input.SetActiveAsync(false, cancellationToken).ConfigureAwait(false);

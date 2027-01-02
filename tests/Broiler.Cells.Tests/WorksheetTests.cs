@@ -128,6 +128,11 @@ public sealed class WorksheetTests
         view.Arrange(new BRect(0, 0, 400, 600));
         Assert.Equal(view.Workbook.SelectedSheet.Id, view.WorksheetTabs.SelectedTab!.Id);
         Assert.True(view.WorksheetTabs.Tabs.Count < view.Workbook.Sheets.Count);
+
+        // Without a window there is nobody to ask, so unsaved worksheets are kept.
+        view.NewDocument();
+        Assert.Equal(13, view.Workbook.Sheets.Count);
+        view.Workbook.History.MarkSaved();
         view.NewDocument();
         Assert.Single(view.Workbook.Sheets);
         Assert.Single(view.WorksheetTabs.Tabs);

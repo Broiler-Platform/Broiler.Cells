@@ -310,4 +310,29 @@ public sealed class MergedCellsAndClipboardTests
             if (File.Exists(path)) File.Delete(path);
         }
     }
+
+    /// <summary>Nobody would see what is under a merged range, and files do not keep it.</summary>
+    [Fact]
+    public void NothingIsEnteredUnderAMergedRange()
+    {
+        using var stage = new CellsStage(new SheetModel(10, 10));
+        stage.Select("B2:C3");
+        stage.Press("Ctrl+M");
+        stage.Clipboard = "1\t2\t3\r\n4\t5\t6\r\n7\t8\t9";
+        stage.Select("A1");
+        stage.Press("Ctrl+V");
+        Assert.Equal(["1", "2", "3", "4", "5", "", "7", "", ""], Enumerable.Range(0, 9).Select(i => stage.Sheet[i / 3, i % 3]));
+        Assert.Contains("3 cells could not be shown because a merged range covers the place.", stage.View.StatusText);
+
+        // One value and a format go to the merged cell, and not to what it covers.
+        stage.Select("A1:C3");
+        stage.Clipboard = "x";
+        stage.Press("Ctrl+V", "Ctrl+B");
+        Assert.DoesNotContain("merged", stage.View.StatusText);
+        stage.Select("A1:C2");
+        stage.Press("Ctrl+D", "Ctrl+R");
+        foreach (var (row, column) in new[] { (1, 2), (2, 1), (2, 2) })
+            Assert.Equal((string.Empty, false), (stage.Sheet[row, column], stage.Sheet.GetContent(row, column).Font.Bold));
+        Assert.Equal(("x", true), (stage.Sheet[1, 1], stage.Sheet.GetContent(1, 1).Font.Bold));
+    }
 }

@@ -161,10 +161,7 @@ public static class DataValidationEngine
             return ValidationResult.Failure(dv, "The value must be an integer whole number.");
         }
 
-        bool hasF1 = long.TryParse(dv.Formula1?.Replace("$", string.Empty), NumberStyles.Integer, CultureInfo.InvariantCulture, out long f1);
-        bool hasF2 = long.TryParse(dv.Formula2?.Replace("$", string.Empty), NumberStyles.Integer, CultureInfo.InvariantCulture, out long f2);
-
-        if (!EvaluateOperator(dv.Operator, val, hasF1 ? f1 : 0, hasF2 ? f2 : 0))
+        if (!Meets(dv, val, TryReadWholeNumber))
             return ValidationResult.Failure(dv, "The whole number entered does not meet the specified criteria.");
 
         return ValidationResult.Success;
@@ -178,10 +175,7 @@ public static class DataValidationEngine
             return ValidationResult.Failure(dv, "The value must be a valid number.");
         }
 
-        bool hasF1 = double.TryParse(dv.Formula1?.Replace("$", string.Empty), NumberStyles.Float, CultureInfo.InvariantCulture, out double f1);
-        bool hasF2 = double.TryParse(dv.Formula2?.Replace("$", string.Empty), NumberStyles.Float, CultureInfo.InvariantCulture, out double f2);
-
-        if (!EvaluateOperator(dv.Operator, val, hasF1 ? f1 : 0, hasF2 ? f2 : 0))
+        if (!Meets(dv, val, TryReadNumber))
             return ValidationResult.Failure(dv, "The number entered does not meet the specified criteria.");
 
         return ValidationResult.Success;
@@ -195,12 +189,7 @@ public static class DataValidationEngine
             return ValidationResult.Failure(dv, "The value must be a valid date.");
         }
 
-        bool hasF1 = DateTime.TryParse(dv.Formula1, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime f1) ||
-                     DateTime.TryParse(dv.Formula1, CultureInfo.CurrentCulture, DateTimeStyles.None, out f1);
-        bool hasF2 = DateTime.TryParse(dv.Formula2, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime f2) ||
-                     DateTime.TryParse(dv.Formula2, CultureInfo.CurrentCulture, DateTimeStyles.None, out f2);
-
-        if (!EvaluateOperator(dv.Operator, val.Ticks, hasF1 ? f1.Ticks : 0, hasF2 ? f2.Ticks : 0))
+        if (!Meets(dv, val, TryReadDate))
             return ValidationResult.Failure(dv, "The date entered does not meet the specified criteria.");
 
         return ValidationResult.Success;
@@ -208,11 +197,7 @@ public static class DataValidationEngine
 
     private static ValidationResult ValidateTextLength(DataValidation dv, string text)
     {
-        int len = text.Length;
-        bool hasF1 = int.TryParse(dv.Formula1, NumberStyles.Integer, CultureInfo.InvariantCulture, out int f1);
-        bool hasF2 = int.TryParse(dv.Formula2, NumberStyles.Integer, CultureInfo.InvariantCulture, out int f2);
-
-        if (!EvaluateOperator(dv.Operator, len, hasF1 ? f1 : 0, hasF2 ? f2 : 0))
+        if (!Meets(dv, (long)text.Length, TryReadWholeNumber))
             return ValidationResult.Failure(dv, "The text length does not meet the specified criteria.");
 
         return ValidationResult.Success;
@@ -228,6 +213,44 @@ public static class DataValidationEngine
             return bVal ? ValidationResult.Success : ValidationResult.Failure(dv, "The custom validation formula evaluated to false.");
 
         return ValidationResult.Success;
+    }
+
+    private delegate bool Reader<T>(string? limit, out T value);
+
+    private static bool TryReadWholeNumber(string? limit, out long value) =>
+        long.TryParse(limit?.Replace("$", string.Empty), NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+
+    private static bool TryReadNumber(string? limit, out double value) =>
+        double.TryParse(limit?.Replace("$", string.Empty), NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+
+    private static bool TryReadDate(string? limit, out DateTime value) =>
+        DateTime.TryParse(limit, CultureInfo.InvariantCulture, DateTimeStyles.None, out value)
+        || DateTime.TryParse(limit, CultureInfo.CurrentCulture, DateTimeStyles.None, out value);
+
+    /// <summary>Whether a rule of this type can compare with the limit. Cells does not follow references in limits.</summary>
+    public static bool IsLimit(DataValidationType type, string limit) => type switch
+    {
+        DataValidationType.WholeNumber or DataValidationType.TextLength => TryReadWholeNumber(limit, out _),
+        DataValidationType.Decimal => TryReadNumber(limit, out _),
+        DataValidationType.Date => TryReadDate(limit, out _),
+        _ => true,
+    };
+
+    /// <summary>Whether the limits of a rule are in an order that lets some value pass.</summary>
+    public static bool AreInOrder(DataValidationType type, string low, string high) => type switch
+    {
+        DataValidationType.Decimal => TryReadNumber(low, out double a) && TryReadNumber(high, out double b) && a <= b,
+        DataValidationType.Date => TryReadDate(low, out var a) && TryReadDate(high, out var b) && a <= b,
+        _ => TryReadWholeNumber(low, out long a) && TryReadWholeNumber(high, out long b) && a <= b,
+    };
+
+    // A limit that cannot be read, such as a reference in an opened file, refuses nothing. It must not count as zero.
+    private static bool Meets<T>(DataValidation dv, T value, Reader<T> read) where T : IComparable<T>
+    {
+        T second = default!;
+        return !read(dv.Formula1, out T first)
+            || (dv.Operator is DataValidationOperator.Between or DataValidationOperator.NotBetween && !read(dv.Formula2, out second))
+            || EvaluateOperator(dv.Operator, value, first, second);
     }
 
     private static bool EvaluateOperator<T>(DataValidationOperator op, T val, T f1, T f2) where T : IComparable<T>

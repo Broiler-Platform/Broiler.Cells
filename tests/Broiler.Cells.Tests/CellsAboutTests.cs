@@ -69,7 +69,8 @@ public sealed class CellsAboutTests
         app.RenderFrame();
 
         Assert.True(app.View.CommandDispatcher.TryExecute("help.about"));
-        var dialog = Assert.IsType<StandardAboutDialog>(app.Session.FocusedElement);
+        var dialog = Assert.IsType<StandardAboutDialog>(app.Session.ModalElement);
+        Assert.Same(dialog.OkButton, app.Session.FocusedElement);
         Assert.True(dialog.IsPresented);
         Assert.True(dialog.IsModal);
         app.RenderFrame();

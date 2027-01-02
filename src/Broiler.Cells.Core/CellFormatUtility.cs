@@ -28,6 +28,26 @@ public static class CellFormatUtility
         ("Text", "@")
     ];
 
+    /// <summary>Whether a number format shows a day. Letters in quotes and brackets, such as in <c>[Red]</c>, do not count.</summary>
+    internal static bool IsDate(string? format)
+    {
+        char closing = '\0';
+        for (int i = 0; i < format?.Length; i++)
+        {
+            char c = format[i];
+            if (closing != '\0')
+                closing = c == closing ? '\0' : closing;
+            else if (c is '"' or '[')
+                closing = c == '[' ? ']' : c;
+            else if (c == '\\')
+                i++;
+            else if (c is 'y' or 'd' or 'Y' or 'D')
+                return true;
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// Returns the friendly name of a number format, or "Custom" if non-standard.
     /// </summary>

@@ -47,6 +47,7 @@ public static class CellsAbout
 
         dialog.ProductName = "Broiler Cells";
         dialog.Title = "About Broiler Cells";
+        dialog.ComponentList.AccessibleName = "Component versions";
         if (OperatingSystem.IsBrowser())
         {
             // On WebAssembly, the owner-drawn window chrome close button ('x') uses a rotated rect.
@@ -92,6 +93,8 @@ public static class CellsAbout
 
         _ = dialog.ShowModal(owner, placement);
 
+        // The first control is the link. Enter should close the window, and not open a website.
+        dialog.OkButton.Focus();
         return dialog;
     }
 

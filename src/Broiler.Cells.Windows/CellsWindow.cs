@@ -26,6 +26,10 @@ namespace Broiler.Cells.Windows;
 
 internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiImageHost, IUiWindowHost, IUiClipboardHost
 {
+    // The smallest size in which every panel can be used. It has to be below the size at the start: Windows enforces it on
+    // the first resize and after minimizing.
+    private const int MinClientWidth = 640, MinClientHeight = 300;
+
     private nint _activeCursorHandle;
     private readonly List<CellsHostWindow> _dialogWindows = [];
     private WindowsClipboard? _clipboard;
@@ -38,6 +42,7 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
     private readonly StandardWindow _rootWindow;
     private readonly StandardQueuedUiDispatcher _dispatcher;
     private WindowsInputBridge? _inputBridge;
+    private CellsWindowCloseGuard? _closeGuard;
     private WindowsAutomationBridge? _automation;
 
     // Direct2DWindow still exposes the graphics input events. Keep this adapter at the host boundary.
@@ -56,19 +61,7 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
     {
         _dispatcher = new StandardQueuedUiDispatcher(() => PostToUiThread(DrainDispatcher));
         _session = new StandardUiSessionBuilder().WithDispatcher(_dispatcher).Build(this);
-        _view = new CellsView(new SheetModel(initialValue: (row, column) => (row, column) switch
-        {
-            (0, 0) => "Item",
-            (0, 1) => "Quantity",
-            (1, 0) => "Paper",
-            (1, 1) => "12",
-            (2, 0) => "Pens",
-            (2, 1) => "4",
-            (4, 0) => "Long text stays inside this cell",
-            (9, 9) => "Last cell",
-            _ => string.Empty,
-        }));
-
+        _view = new CellsView(CellsSample.Create());
         _rootWindow = new StandardWindow
         {
             Chrome = UiWindowChrome.None,
@@ -88,7 +81,9 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
         _view.OwnerWindow = _rootWindow;
         _view.ViewportProvider = () => ClientSize;
 
-        _view.ExitRequested += (_, _) => Close();
+        // The close button and Alt+F4 arrive here too, through the close guard, after unsaved work was dealt with. An answer
+        // can run while the window is drawn, so the window goes away afterwards and not in the middle of that.
+        _view.ExitRequested += (_, _) => PostToUiThread(Close);
         _view.TitleChanged += (_, newTitle) => SetTitle(newTitle);
 
         _session.AddRoot(_rootWindow);
@@ -97,7 +92,11 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
 
         StandardThemeController.Apply(_session, CellsView.Theme);
         _view.CellControl.SelectCell(new CellPosition(1, 1));
+        _view.CellControl.Grid.Focus();
     }
+
+    /// <summary>What the window shows, for tests.</summary>
+    internal CellsView View => _view;
 
     private void SetTicking(bool ticking)
     {
@@ -135,29 +134,13 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
 
     private IUiHostWindow CreateDialogWindow(BWindow owner, UiHostWindowRequest request)
     {
-        var window = new CellsHostWindow(ToScreenPlacement(owner, request), owner, CreateDialogWindow,
+        var window = new CellsHostWindow(request, owner, CreateDialogWindow,
             () => _clipboard is not null && _clipboard.TryGetText(out string text) ? text : null,
             text => _clipboard?.SetText(text));
         _dialogWindows.Add(window);
         window.Closed += (_, _) => _dialogWindows.Remove(window);
         window.Show();
         return window;
-    }
-
-    private static UiHostWindowRequest ToScreenPlacement(BWindow owner, UiHostWindowRequest request)
-    {
-        if (request.Placement.IsEmpty || owner.NativeHandle == 0)
-            return request;
-        var origin = default(WindowNative.POINT);
-        if (!WindowNative.ClientToScreen(owner.NativeHandle, ref origin))
-            return request;
-        double scale = owner.DpiScale > 0 ? owner.DpiScale : 1;
-        var placement = request.Placement;
-        return request with
-        {
-            Placement = new BRect(origin.X / scale + placement.X, origin.Y / scale + placement.Y,
-                placement.Width, placement.Height),
-        };
     }
 
     bool IUiClipboardHost.TryGetText(out string text)
@@ -200,10 +183,25 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
 
     protected override void OnCreated()
     {
+        // The message can arrive while Windows still handles a click on the title bar. A question that opens in the middle
+        // of that is not drawn until the next input, so it waits until the click is over.
+        _closeGuard = new CellsWindowCloseGuard(NativeHandle, () => PostToUiThread(RequestClose), () => _view.HasUnsavedWork);
         _clipboard = new WindowsClipboard(NativeHandle);
         _inputBridge = new WindowsInputBridge(NativeHandle, RenderNativeHandle, _session,
             scaleProvider: () => DpiScale, invalidateAction: Invalidate);
         _automation = new WindowsAutomationBridge(RenderNativeHandle, _session, _rootWindow, () => DpiScale);
+    }
+
+    private void RequestClose()
+    {
+        // A question is shown next to this window, and a minimized window is nowhere on the screen.
+        if (_view.HasUnsavedWork && WindowState == BWindowState.Minimized)
+            SetWindowState(BWindowState.Normal);
+        _view.ExitApplication();
+
+        // Leaving finishes what was being typed, and that changes the cells.
+        if (!IsDisposed && NativeHandle != IntPtr.Zero)
+            Invalidate();
     }
 
     protected override BRenderList? BuildRenderList(BSize clientSize)
@@ -262,7 +260,7 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
 
     private void Dispatch(UiInputEvent input)
     {
-        bool handled = _session.DispatchInput(input);
+        bool handled = _session.DispatchInput(input) || CellsView.MoveFocusInDialog(_session, input);
         bool changed = input.Kind == UiInputEventKind.PointerMove
             ? _tooltips.PointerMoved(input.Position)
             : _tooltips.Dismiss();
@@ -297,7 +295,7 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
         base.OnNativeWindowMessage(hwnd, message, wParam, lParam);
         if (hwnd == NativeHandle)
         {
-            WindowsWindowSizing.OnMessage(hwnd, message, lParam, DpiScale);
+            WindowsWindowSizing.OnMessage(hwnd, message, lParam, DpiScale, MinClientWidth, MinClientHeight);
             _inputBridge?.OnTopLevelMessage(message, wParam, lParam);
         }
     }
@@ -309,6 +307,7 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
             foreach (var window in Enumerable.Reverse(_dialogWindows.ToArray()))
                 window.Dispose();
             _dialogWindows.Clear();
+            _closeGuard?.Dispose();
             _automation?.Dispose();
             _inputBridge?.Dispose();
             _session.Dispose();

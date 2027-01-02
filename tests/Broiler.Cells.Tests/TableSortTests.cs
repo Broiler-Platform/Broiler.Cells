@@ -277,4 +277,64 @@ public sealed class TableSortTests
         Assert.Equal("2", sheet[2, 0]);
         Assert.Equal("3", sheet[3, 0]);
     }
+
+    [Fact]
+    public void SortMovesCompleteCells()
+    {
+        var sheet = new SheetModel(10, 10);
+        sheet.SetInput(0, 0, "Quantity");
+        sheet.SetInput(1, 0, "12");
+        sheet.SetNumberFormat(1, 0, "$#,##0.00");
+        sheet.SetCellHyperlink(1, 0, "https://example.com", "Supplier");
+        sheet.SetCellNote(1, 0, "checked", "me");
+        sheet.SetInput(2, 0, "4");
+        sheet.SetInput(2, 1, "=A3*2", CellEntryMode.Formula);
+
+        TableSortEngine.SortRange(sheet, CellsFixtures.Range("A1:B3"), [new SortKey(0)]);
+
+        Assert.Equal(CellValue.FromNumber(4), sheet.GetContent(1, 0).Value);
+        Assert.Equal("=A2*2", sheet.GetContent(1, 1).Formula);
+        Assert.Equal("8", sheet[1, 1]);
+        Assert.Null(sheet.GetCellHyperlink(1, 0));
+        Assert.Null(sheet.GetCellNote(1, 0));
+        Assert.Equal(CellValue.FromNumber(12), sheet.GetContent(2, 0).Value);
+        Assert.Equal("$12.00", sheet[2, 0]);
+        Assert.Equal("https://example.com", sheet.GetCellHyperlink(2, 0)?.Target);
+        Assert.Equal("checked", sheet.GetCellNote(2, 0)?.Text);
+    }
+
+    [Fact]
+    public void FormattedNumbersSortByValueAndMixedColumnsHaveOneOrder()
+    {
+        var sheet = new SheetModel(10, 1);
+        string[] inputs = ["banana", "100", "TRUE", "20", "#N/A", "", "3", "apple"];
+        for (int row = 0; row < inputs.Length; row++)
+        {
+            sheet.SetInput(row, 0, inputs[row]);
+            if (double.TryParse(inputs[row], out _))
+                sheet.SetNumberFormat(row, 0, "$#,##0.00");
+        }
+
+        TableSortEngine.SortRange(sheet, CellsFixtures.Range("A1:A8"), [new SortKey(0)], hasHeaders: false);
+        Assert.Equal(["$3.00", "$20.00", "$100.00", "apple", "banana", "TRUE", "#N/A", ""], Enumerable.Range(0, 8).Select(r => sheet[r, 0]));
+
+        TableSortEngine.SortRange(sheet, CellsFixtures.Range("A1:A8"), [new SortKey(0, Ascending: false)], hasHeaders: false);
+        Assert.Equal(["#N/A", "TRUE", "banana", "apple", "$100.00", "$20.00", "$3.00", ""], Enumerable.Range(0, 8).Select(r => sheet[r, 0]));
+    }
+
+    [Fact]
+    public void MergedRowsAreRefusedBeforeAnythingMoves()
+    {
+        var sheet = new SheetModel(10, 3);
+        for (int row = 0; row < 4; row++)
+            sheet.SetInput(row, 0, (9 - row).ToString());
+        sheet.MergeCells(1, 0, 2, 0);
+        var before = Enumerable.Range(0, 4).Select(r => sheet[r, 0]).ToArray();
+
+        var error = Assert.Throws<InvalidOperationException>(() => TableSortEngine.SortRange(sheet, CellsFixtures.Range("A1:A4"), [new SortKey(0)]));
+
+        Assert.Contains("A2", error.Message);
+        Assert.Equal(before, Enumerable.Range(0, 4).Select(r => sheet[r, 0]));
+    }
+
 }

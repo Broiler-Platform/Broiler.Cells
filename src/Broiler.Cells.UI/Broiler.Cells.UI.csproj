@@ -18,6 +18,8 @@
     <PackageReference Include="Broiler.UI.ColorDialog.Standard" />
     <PackageReference Include="Broiler.UI.Dialog.Standard" />
     <PackageReference Include="Broiler.UI.Button.Standard" />
+    <PackageReference Include="Broiler.UI.CheckBox.Standard" />
+    <PackageReference Include="Broiler.UI.ComboBox.Standard" />
     <PackageReference Include="Broiler.UI.Label.Standard" />
     <PackageReference Include="Broiler.UI.Edit.Standard" />
     <PackageReference Include="Broiler.UI.Window.Standard" />

@@ -16,12 +16,14 @@ Save and Save As are labeled Export download / Export as in the browser menu.
 They serialize the chosen format into a Blob download. Enter an `.xls` filename
 to export to Excel 97–2003. If the codec reports a partial XLS export, Cells
 reports the limitation and offers no download. Choose XLSX or ODS in that case. `ExportInitiated` does not
-prove persistence and does not clear modified state. New/Open/Close/Exit ask
+prove persistence and does not clear modified state. When the chosen format leaves
+content out, the message after the export names the worksheet and the content.
+New/Open/Close/Exit ask
 whether to export and keep open, explicitly discard, or cancel. Navigation uses
 the browser's best-effort unsaved-content warning. The Recovery panel now offers
 browser-local IndexedDB checkpoints; export a separate backup because local data
-can be evicted or denied. Pending cell-editor text is included without committing
-it. Restoring creates a separate modified document and retains the source draft.
+can be evicted or denied. Text that is being typed into a cell is included without
+committing it. Text in other fields, such as Find, is not. Restoring creates a separate modified document and retains the source draft.
 Undo history, selection and display widths/heights are not checkpointed.
 
 Recovery has distinct page/document identities, bounded debounce, explicit
@@ -35,9 +37,14 @@ old content. See the enclosing `docs/broiler-office-web-w5.md` and run
 Workbook formats support typed values and formulas within the codec and Cells
 calculation limits. CSV stores active-sheet text. Other spreadsheet programs
 may interpret formula-looking CSV text as formulas. Use a workbook format to
-retain additional sheets and supported styling. Use Ctrl/Cmd+C, X and V; menu/toolbar actions explain these shortcuts when
-there is no active native clipboard event. Undo works inside the active text
-editor; sheet-wide undo/redo is unavailable.
+retain additional sheets and supported styling. Use Ctrl/Cmd+C, X and V for cells,
+ranges and the text in fields; menu/toolbar actions explain these shortcuts when
+there is no active native clipboard event.
+
+Undo and redo work as on the desktop, with Ctrl/Cmd+Z, Ctrl/Cmd+Y, the menu and the
+toolbar. While a cell or a field is being edited, they belong to its text. The history
+lives in the page. It is gone after closing the page, opening another file or restoring
+a draft.
 
 Normal publishing uses released NuGet dependencies. The new shared Hosting browser
 contracts/adapter are still unpublished, so formal adoption remains a follow-up;

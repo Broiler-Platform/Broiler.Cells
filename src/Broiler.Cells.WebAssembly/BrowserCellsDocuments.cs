@@ -15,6 +15,7 @@ internal static partial class BrowserCellsApp
     private static bool _modified;
     private static long _generation, _revision;
     private static string _name = "Spreadsheet.csv";
+    private static string _leftOut = string.Empty;
     private static SheetModel? _observedSheet;
     private static WorkbookModel? _observedWorkbook;
 
@@ -83,7 +84,7 @@ internal static partial class BrowserCellsApp
             _app.View.SetDocument(sheet); AttachSheet(sheet);
             _app.CellControl.SelectCell(new CellPosition(0, 0)); _app.CellEditLine.CancelEdit(); _app.CellControl.Grid.Focus();
             _name = Path.GetFileName(fileName.Replace('\\', '/')); _generation++; _revision++; _modified = false;
-            BrowserInterop.ReportOperation("Opened", $"Opened {_name}: {sheet.RowCount} rows × {sheet.ColumnCount} columns. Typed values and basic number formats are supported; supported same-worksheet formulas calculate automatically. {sheet.ImportNotice}");
+            BrowserInterop.ReportOperation("Opened", $"Opened {_name}: {sheet.RowCount} rows × {sheet.ColumnCount} columns. Typed values and basic number formats are supported; supported formulas calculate automatically. {sheet.ImportNotice}");
         } catch (Exception error) when (error is not OutOfMemoryException) {
             BrowserInterop.ReportOperation("Failed", "Open failed; current sheet retained. " + error.Message);
         }
@@ -113,6 +114,8 @@ internal static partial class BrowserCellsApp
             using var output = new MemoryStream();
             SheetDocumentSerializer.Save(_app.CellControl.Sheet, output, name);
             if (output.Length > MaximumBytes) throw new InvalidDataException("Spreadsheet export exceeds the 2 MiB limit.");
+            var omissions = FormatOmissions.Find(_app.CellControl.Sheet, name);
+            _leftOut = omissions.Count == 0 ? string.Empty : $" Not in this file: {FormatOmissions.Describe(omissions)}.";
             _name = name; PublishDocumentState();
             return name + "\0" + Convert.ToBase64String(output.ToArray());
         } catch (Exception error) when (error is not OutOfMemoryException) {
@@ -122,7 +125,7 @@ internal static partial class BrowserCellsApp
 
     internal static void ExportCompleted(string outcome, string message) => _dispatcher?.Post(() => {
         // Downloads cannot confirm that bytes reached disk. Never clear modified state here.
-        BrowserInterop.ReportOperation(outcome, outcome == "ExportInitiated" ? "Download requested. Disk persistence is not confirmed; modified sheet stays open." : message);
+        BrowserInterop.ReportOperation(outcome, outcome == "ExportInitiated" ? "Download requested. Disk persistence is not confirmed; modified sheet stays open." + _leftOut : message);
         PublishDocumentState();
     });
 
@@ -130,12 +133,6 @@ internal static partial class BrowserCellsApp
     {
         BrowserInterop.SetTitle("Broiler Cells — " + _name + (_modified ? " *" : ""));
         BrowserInterop.DocumentState(_name, _modified, _generation, _revision);
-    }
-
-    internal static string SelectedCellText()
-    {
-        _dispatcher?.Drain(); if (!CommitPendingEdits()) return string.Empty;
-        return _app?.CellControl.SelectedCell is { } cell ? _app.CellControl.Sheet[cell.Row, cell.Column] : string.Empty;
     }
 
     internal static string SheetSnapshot()

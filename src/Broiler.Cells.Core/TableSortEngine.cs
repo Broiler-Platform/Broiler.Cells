@@ -44,83 +44,51 @@ public static class TableSortEngine
         if (startRow >= endRow)
             return;
 
+        // A merged cell hides what moves underneath it, and hidden text is lost on save.
+        foreach (var merge in sheet.Merges)
+        {
+            if (merge.StartRow <= endRow && merge.EndRow >= startRow && merge.StartColumn <= endCol && merge.EndColumn >= startCol)
+                throw new InvalidOperationException(
+                    $"The range contains merged cells at {CellPosition.FormatAddress(merge.StartRow, merge.StartColumn)}. Unmerge them before sorting.");
+        }
+
         int rowCount = endRow - startRow + 1;
         var rowIndices = new List<int>(rowCount);
         for (int r = startRow; r <= endRow; r++)
             rowIndices.Add(r);
 
-        // Pre-fetch cell values/texts for key columns to ensure fast comparisons
-        var columnCache = new Dictionary<int, string[]>();
+        // Read the key columns once, so comparisons are cheap.
+        var columnCache = new Dictionary<int, SortValue[]>();
         foreach (var key in keys)
         {
             if (!columnCache.ContainsKey(key.ColumnIndex))
             {
-                var texts = new string[rowCount];
+                var values = new SortValue[rowCount];
                 for (int i = 0; i < rowCount; i++)
-                {
-                    texts[i] = sheet[startRow + i, key.ColumnIndex] ?? string.Empty;
-                }
-                columnCache[key.ColumnIndex] = texts;
+                    values[i] = SortValue.Read(sheet, startRow + i, key.ColumnIndex);
+                columnCache[key.ColumnIndex] = values;
             }
         }
 
         // Stable multi-key sort
         rowIndices.Sort((rA, rB) =>
         {
-            int idxA = rA - startRow;
-            int idxB = rB - startRow;
-
             foreach (var key in keys)
             {
-                string textA = columnCache[key.ColumnIndex][idxA];
-                string textB = columnCache[key.ColumnIndex][idxB];
+                var a = columnCache[key.ColumnIndex][rA - startRow];
+                var b = columnCache[key.ColumnIndex][rB - startRow];
 
-                bool isBlankA = string.IsNullOrWhiteSpace(textA);
-                bool isBlankB = string.IsNullOrWhiteSpace(textB);
-
-                int cmp;
-                if (isBlankA && isBlankB)
+                // Blanks always sort to the bottom, in either direction.
+                if (a.Kind == SortKind.Blank || b.Kind == SortKind.Blank)
                 {
-                    cmp = 0;
-                }
-                else if (isBlankA)
-                {
-                    // Blanks always sort to the bottom regardless of ascending/descending
-                    return 1;
-                }
-                else if (isBlankB)
-                {
-                    // Blanks always sort to the bottom regardless of ascending/descending
-                    return -1;
-                }
-                else
-                {
-                    // Numeric comparison
-                    if (double.TryParse(textA, NumberStyles.Any, CultureInfo.InvariantCulture, out double numA) &&
-                        double.TryParse(textB, NumberStyles.Any, CultureInfo.InvariantCulture, out double numB))
-                    {
-                        cmp = numA.CompareTo(numB);
-                    }
-                    // Date comparison
-                    else if (DateTime.TryParse(textA, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime dtA) &&
-                             DateTime.TryParse(textB, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime dtB))
-                    {
-                        cmp = dtA.CompareTo(dtB);
-                    }
-                    // Text comparison
-                    else
-                    {
-                        cmp = key.MatchCase
-                            ? string.Compare(textA, textB, StringComparison.Ordinal)
-                            : string.Compare(textA, textB, StringComparison.OrdinalIgnoreCase);
-                    }
-
-                    if (!key.Ascending)
-                        cmp = -cmp;
+                    if (a.Kind != b.Kind)
+                        return a.Kind == SortKind.Blank ? 1 : -1;
+                    continue;
                 }
 
+                int cmp = a.CompareTo(b, key.MatchCase);
                 if (cmp != 0)
-                    return cmp;
+                    return key.Ascending ? cmp : -cmp;
             }
 
             return rA.CompareTo(rB);
@@ -140,72 +108,90 @@ public static class TableSortEngine
         if (!orderChanged)
             return;
 
-        // Snapshot existing rows data
-        var rowSnapshots = new List<RowSnapshot>(rowCount);
-        for (int r = startRow; r <= endRow; r++)
+        // Read every row before writing any, then move complete cells. Nothing is parsed again, so numbers stay
+        // numbers and a note or link travels with its text.
+        var rows = new RowSnapshot[rowCount];
+        for (int i = 0; i < rowCount; i++)
         {
-            var cellSnapshots = new List<CellSnapshot>(endCol - startCol + 1);
+            int row = startRow + i;
+            var cells = new CellContent[endCol - startCol + 1];
             for (int c = startCol; c <= endCol; c++)
-            {
-                var content = sheet.GetContent(r, c);
-                string text = sheet[r, c];
-                cellSnapshots.Add(new CellSnapshot(c, content, text));
-            }
-            rowSnapshots.Add(new RowSnapshot(r, cellSnapshots, sheet.GetRowHeight(r), sheet.IsRowHidden(r)));
+                cells[c - startCol] = sheet.GetContent(row, c);
+            rows[i] = new RowSnapshot(cells, sheet.GetRowHeight(row), sheet.IsRowHidden(row));
         }
 
-        // Apply new sorted order
+        using var change = sheet.BeginChange("Sort");
         for (int i = 0; i < rowCount; i++)
         {
             int targetRow = startRow + i;
-            int srcOriginalRow = rowIndices[i];
-            int srcIndex = srcOriginalRow - startRow;
-            var srcRow = rowSnapshots[srcIndex];
-            int rowDelta = targetRow - srcOriginalRow;
+            int rowDelta = targetRow - rowIndices[i];
+            if (rowDelta == 0)
+                continue;
 
-            foreach (var cellSnap in srcRow.Cells)
+            var source = rows[rowIndices[i] - startRow];
+            for (int c = startCol; c <= endCol; c++)
             {
-                CopyCellData(sheet, targetRow, cellSnap.Column, cellSnap, rowDelta);
+                var content = source.Cells[c - startCol];
+                if (content.Formula is { } formula)
+                {
+                    string shifted = AutoFillEngine.ShiftFormulaReferences(formula, rowDelta, 0);
+                    content = content with { Formula = shifted, Input = shifted };
+                }
+
+                sheet.PutCell(targetRow, c, content);
             }
 
-            if (srcRow.Height.HasValue)
-                sheet.SetRowHeight(targetRow, srcRow.Height.Value);
-
-            sheet.SetRowHidden(targetRow, srcRow.IsHidden);
+            if (source.Height is { } height)
+                sheet.SetRowHeight(targetRow, height);
+            else
+                sheet.ClearRowHeight(targetRow);
+            sheet.SetRowHidden(targetRow, source.IsHidden);
         }
 
         // Reapply filters if AutoFilter is active
         sheet.ReapplyFilters();
     }
 
-    private static void CopyCellData(SheetModel sheet, int targetRow, int targetCol, CellSnapshot src, int rowDelta)
+    private sealed record RowSnapshot(CellContent[] Cells, double? Height, bool IsHidden);
+
+    /// <summary>The order of kinds in an ascending sort.</summary>
+    private enum SortKind { Number, Text, Boolean, Error, Blank }
+
+    /// <summary>
+    /// What a cell sorts by. Numbers and dates come before text, whatever the number format makes them look like, so
+    /// that mixed columns always have one definite order.
+    /// </summary>
+    private readonly record struct SortValue(SortKind Kind, double Number, string Text)
     {
-        var content = src.Content;
-        string? formula = content.Formula;
-        if (!string.IsNullOrEmpty(formula) && rowDelta != 0)
+        public static SortValue Read(SheetModel sheet, int row, int column)
         {
-            formula = AutoFillEngine.ShiftFormulaReferences(formula, rowDelta, 0);
+            string text = sheet[row, column];
+            if (string.IsNullOrWhiteSpace(text))
+                return new SortValue(SortKind.Blank, 0, string.Empty);
+
+            var value = sheet.GetContent(row, column).Value;
+            if (value.IsNumber)
+                return new SortValue(SortKind.Number, value.Number, text);
+            if (value.IsError)
+                return new SortValue(SortKind.Error, 0, text);
+            if (value.Type == CellValueType.Boolean)
+                return new SortValue(SortKind.Boolean, value.Boolean ? 1 : 0, text);
+
+            // Text from a CSV file or the clipboard can still be a column of numbers or dates.
+            if (double.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out double number) && !double.IsNaN(number))
+                return new SortValue(SortKind.Number, number, text);
+            if (DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+                return new SortValue(SortKind.Number, CellDateSerial.ToSerial(date), text);
+            return new SortValue(SortKind.Text, 0, text);
         }
 
-        if (!string.IsNullOrEmpty(formula))
+        public int CompareTo(SortValue other, bool matchCase)
         {
-            sheet.SetInput(targetRow, targetCol, formula, CellEntryMode.Formula, force: true);
+            if (Kind != other.Kind)
+                return Kind.CompareTo(other.Kind);
+            return Kind is SortKind.Number or SortKind.Boolean
+                ? Number.CompareTo(other.Number)
+                : string.Compare(Text, other.Text, matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
         }
-        else
-        {
-            sheet[targetRow, targetCol] = src.Text;
-        }
-
-        sheet.SetCellFont(targetRow, targetCol, content.Font);
-        sheet.SetCellShading(targetRow, targetCol, content.Shading);
-        sheet.SetCellBorders(targetRow, targetCol, content.Borders);
-        sheet.SetCellAlignment(targetRow, targetCol, content.Alignment);
-        sheet.SetCellVerticalAlignment(targetRow, targetCol, content.VerticalAlignment);
-        sheet.SetCellWrapText(targetRow, targetCol, content.WrapText);
-        sheet.SetNumberFormat(targetRow, targetCol, content.NumberFormat);
-        sheet.SetCellNote(targetRow, targetCol, content.Note);
     }
-
-    private sealed record CellSnapshot(int Column, CellContent Content, string Text);
-    private sealed record RowSnapshot(int OriginalRow, List<CellSnapshot> Cells, double? Height, bool IsHidden);
 }

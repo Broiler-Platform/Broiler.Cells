@@ -218,4 +218,43 @@ public sealed class FormulaIntegrationTests
         Assert.Equal("126", sheet[49_999, 199]);
         Assert.Equal(126d, sheet.GetContent(49_999, 199).Value.Number);
     }
+
+    [Fact]
+    public void ReferencesToOtherWorksheetsFollowChangesAndUndo()
+    {
+        var first = new SheetModel(5, 5);
+        var workbook = new WorkbookModel(first);
+        var second = workbook.Add("Sheet2").Sheet;
+        second.SetInput(0, 0, "7");
+        second.SetInput(1, 0, "3");
+        first.SetInput(0, 0, "=Sheet2!A1+1", CellEntryMode.Formula);
+        first.SetInput(1, 0, "=SUM(Sheet2!A1:A2)", CellEntryMode.Formula);
+        Assert.Equal(["8", "10"], [first[0, 0], first[1, 0]]);
+        second.SetInput(0, 0, "9");
+        Assert.Equal(["10", "12"], [first[0, 0], first[1, 0]]);
+
+        // The name is part of the formula and is not rewritten, so a renamed or removed worksheet is not found.
+        workbook.Rename(1, "Other");
+        Assert.Equal("#REF!", first[0, 0]);
+        Assert.Contains(first.FormulaIssues, i => i.Cell == new CellPosition(0, 0));
+        workbook.History.Undo();
+        Assert.Equal("10", first[0, 0]);
+        workbook.Remove(1);
+        Assert.Equal("#REF!", first[0, 0]);
+        workbook.History.Undo();
+        Assert.Equal(["10", "12"], [first[0, 0], first[1, 0]]);
+    }
+
+    [Fact]
+    public void LogicalConstantsMayBeWrittenAsFunctions()
+    {
+        // ODS files always store them this way.
+        var sheet = new SheetModel(5, 5);
+        sheet.SetInput(0, 0, "1");
+        sheet.SetInput(0, 1, "=IF(A1=1,TRUE(),false( ))", CellEntryMode.Formula);
+        sheet.SetInput(0, 2, "=IF(FALSE(),\"x\",\"TRUE()\")", CellEntryMode.Formula);
+        Assert.Equal(["TRUE", "TRUE()"], [sheet[0, 1], sheet[0, 2]]);
+        Assert.Equal("=IF(A1=1,TRUE(),false( ))", sheet.GetEditText(0, 1));
+        Assert.Empty(sheet.FormulaIssues);
+    }
 }

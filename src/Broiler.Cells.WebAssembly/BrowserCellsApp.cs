@@ -172,18 +172,39 @@ internal static partial class BrowserCellsApp
     {
         _dispatcher?.Drain();
         if (_host is null || _app is null) return string.Empty;
-        if (!CommitPendingEdits()) return string.Empty;
-        _host.BeginClipboardEvent(operation == "paste" ? text : null);
+        bool isPaste = operation == "paste";
+        if (isPaste && text.Length == 0) { BrowserInterop.ReportOperation("Clipboard", "Clipboard has no plain text; selected cell retained."); return string.Empty; }
+        if (isPaste && text.Length > MaximumCellCharacters) { BrowserInterop.ReportOperation("Failed", "Clipboard text exceeds the 16,384 character cell limit."); return string.Empty; }
+
+        // A text field, such as Find or the editor in a cell, works on its own text. Cells are only meant otherwise.
+        var edit = FocusedEdit;
+        if (edit is null ? !CommitPendingEdits() : isPaste && !AcceptText(text)) return string.Empty;
+        _host.BeginClipboardEvent(isPaste ? text : null);
         try {
-            if (operation == "copy") _app.View.CopySelection();
-            else if (operation == "cut") _app.View.CutSelection();
-            else if (operation == "paste") {
-                if (text.Length == 0) { BrowserInterop.ReportOperation("Clipboard", "Clipboard has no plain text; selected cell retained."); return string.Empty; }
-                if (text.Length > MaximumCellCharacters) { BrowserInterop.ReportOperation("Failed", "Clipboard text exceeds the 16,384 character cell limit."); return string.Empty; }
-                _app.View.PasteSelection();
+            switch (operation) {
+                case "copy": if (edit is null) _app.View.CopySelection(); else edit.Copy(); break;
+                case "cut": if (edit is null) _app.View.CutSelection(); else edit.Cut(); break;
+                case "paste": if (edit is null) _app.View.PasteSelection(); else edit.Paste(); break;
             }
             return _host.EndClipboardEvent();
         } finally { _host.EndClipboardEvent(); BrowserInterop.ScheduleFrame(); }
+    }
+
+    private static StandardEdit? FocusedEdit => _app?.Session.FocusedElement as StandardEdit;
+
+    /// <summary>
+    /// The text that copying or cutting puts on the clipboard. The page selects it in its own text field first, because a
+    /// browser copies what is selected in the page.
+    /// </summary>
+    internal static string SelectedCellText()
+    {
+        _dispatcher?.Drain();
+        if (_host is null || _app is null) return string.Empty;
+        if (FocusedEdit is { } edit) return edit.Text.Substring(edit.SelectionStart, edit.SelectionLength);
+        if (!CommitPendingEdits()) return string.Empty;
+        _host.BeginClipboardEvent(null);
+        try { _app.View.CopySelection(); return _host.EndClipboardEvent(); }
+        finally { _host.EndClipboardEvent(); }
     }
 
     private static bool _compositionStartedEdit;
