@@ -9,7 +9,7 @@ This record belongs to the [UI/UX roadmap](ui-ux-roadmap.md). It says what was c
 | | |
 |---|---|
 | Baseline | `12735e5`, built in Release: no warnings, 393 tests, all passed |
-| Candidate | The branch that contains this file, built in Release: no warnings, 1130 tests. 1129 run on Windows and 1108 on Linux, all passed. Linux leaves out 21 that need the real window, and one test runs on request. The [CI run](CI_RUN_LINK) also builds all hosts |
+| Candidate | The branch that contains this file, built in Release: no warnings, 1130 tests. 1129 run on Windows and 1108 on Linux, all passed. Linux leaves out 21 that need the real window, and one test runs on request. The [CI run](https://github.com/Broiler-Platform/Broiler.Cells/actions/runs/53230552911) also builds all hosts |
 | Interface | The complete shared application, laid out and painted by the toolkit's software renderer at 1000 × 400 and eight other sizes, down to 667 × 267 |
 | Input | Keys and clicks through the adapter that the Windows host uses. A key arrives by number, is followed by its character, and is released |
 | Windows | The real program on Windows Server 2025, build 26100, in every CI run. `NativeWindowTests` sends it what the title bar and the keyboard send, and reads it through UI Automation like a screen reader |
@@ -43,6 +43,19 @@ To make sure that the tests notice the original problems, each of the 13 finding
 | 11 Find reports 0 of 1 | Listing, counting and moving use the same worksheet identity | `EntryAndSearchTests`, `FindAndReplaceTests`, `NativeWindowTests` | [before](ui-ux-evidence/before/find-navigated.png), [after](ui-ux-evidence/after/find-navigated.png), [Windows](ui-ux-evidence/windows/find.png) |
 | 12 Equal To is missing | The menu and the panel read one table, `RuleChoices`. The rule is always shown and named | `EntryAndSearchTests` | [before](ui-ux-evidence/before/equal-to.png), [after](ui-ux-evidence/after/equal-to.png) |
 | 13 Clipped status, little room | The footer shows the selection and gives the message the rest. *More* opens it in full. Failures stay until they are closed | `WorkspaceTests` | [before](ui-ux-evidence/before/startup.png), [after](ui-ux-evidence/after/startup.png), [message](ui-ux-evidence/after/message.png), [toolbar](ui-ux-evidence/after/overflow.png), Windows at [1000](ui-ux-evidence/windows/start.png), [690](ui-ux-evidence/windows/width-690.png) and [300 high](ui-ux-evidence/windows/height-300.png) |
+
+These commits belong to the findings:
+
+| Commit | What it does | Findings |
+|---|---|---|
+| [`6e772e6`](https://github.com/Broiler-Platform/Broiler.Cells/commit/6e772e6) | Rules, history, revision and omissions in the model | 01, 03, 04, 08 |
+| [`76b5da6`](https://github.com/Broiler-Platform/Broiler.Cells/commit/76b5da6) | One draft for the cell and the formula bar | 01, 10 |
+| [`ad04d45`](https://github.com/Broiler-Platform/Broiler.Cells/commit/ad04d45) | The shared interface | All but 03 |
+| [`ac1ee1c`](https://github.com/Broiler-Platform/Broiler.Cells/commit/ac1ee1c) | Every host asks before it closes | 01 |
+| [`429f1bf`](https://github.com/Broiler-Platform/Broiler.Cells/commit/429f1bf), [`dbc2a31`](https://github.com/Broiler-Platform/Broiler.Cells/commit/dbc2a31) | Names everything that a file leaves out | 04 |
+| [`131273a`](https://github.com/Broiler-Platform/Broiler.Cells/commit/131273a) | Keeps the focus visible | 09 |
+| [`f3117e4`](https://github.com/Broiler-Platform/Broiler.Cells/commit/f3117e4), [`0d90c6e`](https://github.com/Broiler-Platform/Broiler.Cells/commit/0d90c6e), [`731ccba`](https://github.com/Broiler-Platform/Broiler.Cells/commit/731ccba), [`0818b5d`](https://github.com/Broiler-Platform/Broiler.Cells/commit/0818b5d) | The real windows on Windows, and what a screen reader hears | 01, 09 |
+| [`f760060`](https://github.com/Broiler-Platform/Broiler.Cells/commit/f760060), [`7975e33`](https://github.com/Broiler-Platform/Broiler.Cells/commit/7975e33) | Very low windows | 06, 13 |
 
 These existing tests were changed on purpose:
 
