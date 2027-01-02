@@ -1,4 +1,6 @@
-using Broiler.Cells.UI;
+using Broiler.Cells.Windows;
+using Broiler.Graphics.Geometry;
+using Broiler.Native.Windows;
 using Xunit;
 
 namespace Broiler.Cells.Tests;
@@ -179,6 +181,36 @@ public sealed class NativeWindowTests
         stage.Dialog(title);
         stage.Press("Escape");
         Assert.True(stage.IsBackInMain);
+    });
+
+    /// <summary>The scaling is the one of the window that the dialog belongs to. It can differ from the one at the start.</summary>
+    [Theory]
+    [InlineData(1.0, 360, 246, 480, 108)]
+    [InlineData(1.5, 490, 319, 720, 162)]
+    public void ADialogIsScaledLikeItsWindow(double scale, int x, int y, int width, int height)
+    {
+        var monitor = new WindowNative.RECT(0, 0, 1920, 1040);
+        Assert.Equal((x, y, width, height), CellsHostWindow.FindPlace(new BRect(260, 146, 480, 108), 100, 100, scale, monitor));
+    }
+
+    [Theory]
+    [InlineData(-1900, 20, -1640, 0)] // A monitor on the left, and a window at its upper edge.
+    [InlineData(-300, 900, -820, 520)]
+    public void ADialogStaysOnTheMonitorOfItsWindow(int windowX, int windowY, int x, int y)
+    {
+        var monitor = new WindowNative.RECT(-1920, 0, 0, 1040);
+        Assert.Equal((x, y, 820, 520), CellsHostWindow.FindPlace(new BRect(260, -60, 820, 520), windowX, windowY, 1, monitor));
+    }
+
+    [Fact(Skip = Reason, SkipUnless = nameof(IsWindows))]
+    public Task TheQuestionIsInTheMiddleOfItsWindow() => NativeStage.Run(stage =>
+    {
+        stage.Type("draft");
+        stage.Command(stage.Main, NativeStage.CloseCommand);
+        var (x, y) = NativeStage.Middle(stage.Dialog(Question));
+        var (mainX, mainY) = NativeStage.Middle(stage.Main);
+        Assert.InRange(x - mainX, -3, 3);
+        Assert.InRange(y - mainY, 0, 30); // The title bar is not part of the area it is centered in.
     });
 
     [Fact(Skip = Reason, SkipUnless = nameof(IsWindows))]

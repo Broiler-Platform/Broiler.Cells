@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Broiler.Cells.Windows;
+using Broiler.Native.Windows;
 using Xunit;
 using CellsView = Broiler.Cells.UI.CellsView;
 
@@ -191,6 +192,12 @@ internal sealed class NativeStage : IDisposable
 
     /// <summary>Whether keys reach the surface inside the window. The window around it does not use them.</summary>
     public static bool HasKeyboard(nint window) => GetFocus() is var focus && focus != 0 && focus != window && GetAncestor(focus, 2) == window;
+
+    public static (int X, int Y) Middle(nint window)
+    {
+        Assert.True(WindowNative.GetWindowRect(window, out var area));
+        return ((area.Left + area.Right) / 2, (area.Top + area.Bottom) / 2);
+    }
 
     public static string Title(nint window)
     {

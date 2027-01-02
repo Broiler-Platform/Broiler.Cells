@@ -42,6 +42,8 @@ internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindow
     private readonly CellsUiHost _host;
     private readonly Func<BWindow, UiHostWindowRequest, IUiHostWindow> _createDialogWindow;
     private readonly BWindow? _blocked;
+    private readonly BWindow? _owner;
+    private readonly BRect _placement;
     private UiSession? _session;
     private WindowsAutomationBridge? _automation;
 
@@ -60,8 +62,6 @@ internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindow
             Title = string.IsNullOrWhiteSpace(request.Title) ? "Broiler Cells" : request.Title,
             ClientWidth = ToClientExtent(request.Placement.Width, 640),
             ClientHeight = ToClientExtent(request.Placement.Height, 420),
-            Left = request.Placement.IsEmpty ? null : request.Placement.X,
-            Top = request.Placement.IsEmpty ? null : request.Placement.Y,
             ClearColor = CellsView.Canvas,
             RenderOptions = new BRenderOptions(Antialias: true, VSync: true, SubpixelText: true),
             OwnsMessageLoop = false,
@@ -77,6 +77,8 @@ internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindow
     {
         _createDialogWindow = createDialogWindow;
         _blocked = request.IsModal ? owner : null;
+        _owner = owner;
+        _placement = request.Placement;
         _host = new CellsUiHost(
             () => ClientSize,
             () => DpiScale,
@@ -115,14 +117,41 @@ internal sealed class CellsHostWindow : Direct2DWindow, IUiHostWindow, IUiWindow
         InvalidateIfAlive();
     }
 
-    /// <summary>
-    /// Disables the window that a modal dialog blocks. Windows then leads clicks, Alt+Tab and the taskbar to the dialog.
-    /// Otherwise the blocked window would take the keyboard and do nothing with it.
-    /// </summary>
     protected override void OnCreated()
     {
         base.OnCreated();
+        MoveToPlace();
+
+        // Windows then leads clicks, Alt+Tab and the taskbar to the dialog. Otherwise the window behind it would take the
+        // keyboard and do nothing with it.
         BlockOwner(true);
+    }
+
+    /// <summary>
+    /// Goes to the place in the owner that the dialog asked for. A window is created for the scaling that Windows started
+    /// with. The owner may have another one by now, on another monitor or after a change in the settings.
+    /// </summary>
+    private void MoveToPlace()
+    {
+        var origin = default(WindowNative.POINT);
+        var monitor = new WindowNative.MONITORINFO { CbSize = (uint)Marshal.SizeOf<WindowNative.MONITORINFO>() };
+        if (_placement.IsEmpty || _owner is not { NativeHandle: not 0 } owner || !WindowNative.ClientToScreen(owner.NativeHandle, ref origin)
+            || !WindowNative.GetMonitorInfo(WindowNative.MonitorFromWindow(owner.NativeHandle, WindowNative.MonitorDefaultToNearest), ref monitor))
+            return;
+
+        var (x, y, width, height) = FindPlace(_placement, origin.X, origin.Y, owner.DpiScale, monitor.RcWork);
+
+        // On another monitor, the first call changes the scaling and with it the size. The second one corrects that.
+        for (int i = 0; i < 2; i++)
+            _ = WindowNative.SetWindowPos(NativeHandle, 0, x, y, width, height, WindowNative.SwpNoZOrder | WindowNative.SwpNoActivate);
+    }
+
+    /// <summary>Turns a place in the owner into pixels on the screen, and keeps it on the monitor as far as it fits.</summary>
+    internal static (int X, int Y, int Width, int Height) FindPlace(BRect place, int originX, int originY, double scale, WindowNative.RECT monitor)
+    {
+        int width = (int)Math.Round(place.Width * scale), height = (int)Math.Round(place.Height * scale);
+        int x = originX + (int)Math.Round(place.X * scale), y = originY + (int)Math.Round(place.Y * scale);
+        return (Math.Max(monitor.Left, Math.Min(x, monitor.Right - width)), Math.Max(monitor.Top, Math.Min(y, monitor.Bottom - height)), width, height);
     }
 
     /// <summary>

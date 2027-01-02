@@ -134,29 +134,13 @@ internal sealed class CellsWindow : Direct2DWindow, IUiHost, IUiCursorHost, IUiI
 
     private IUiHostWindow CreateDialogWindow(BWindow owner, UiHostWindowRequest request)
     {
-        var window = new CellsHostWindow(ToScreenPlacement(owner, request), owner, CreateDialogWindow,
+        var window = new CellsHostWindow(request, owner, CreateDialogWindow,
             () => _clipboard is not null && _clipboard.TryGetText(out string text) ? text : null,
             text => _clipboard?.SetText(text));
         _dialogWindows.Add(window);
         window.Closed += (_, _) => _dialogWindows.Remove(window);
         window.Show();
         return window;
-    }
-
-    private static UiHostWindowRequest ToScreenPlacement(BWindow owner, UiHostWindowRequest request)
-    {
-        if (request.Placement.IsEmpty || owner.NativeHandle == 0)
-            return request;
-        var origin = default(WindowNative.POINT);
-        if (!WindowNative.ClientToScreen(owner.NativeHandle, ref origin))
-            return request;
-        double scale = owner.DpiScale > 0 ? owner.DpiScale : 1;
-        var placement = request.Placement;
-        return request with
-        {
-            Placement = new BRect(origin.X / scale + placement.X, origin.Y / scale + placement.Y,
-                placement.Width, placement.Height),
-        };
     }
 
     bool IUiClipboardHost.TryGetText(out string text)
