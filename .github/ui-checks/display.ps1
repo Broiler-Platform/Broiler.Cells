@@ -106,6 +106,14 @@ foreach ($percent in 125, 150) {
 [Keyboard]::Type('draft')
 [Keyboard]::Press('Alt+F4')
 Look '150-question' 2500
+[Keyboard]::Press('Escape')
+[Keyboard]::Press('Ctrl+O')
+Look '150-question-open' 2500
+[Keyboard]::Press('Escape')
+[Keyboard]::Press('Ctrl+Shift+S')
+Look '150-save-as' 2500
+[Keyboard]::Press('Escape')
+[Keyboard]::Press('Alt+F4')
 Write-Host "Scaling 100%: $([Display]::SetScale(100))"
 Look '100-question' 4000
 [Keyboard]::Press('Escape')

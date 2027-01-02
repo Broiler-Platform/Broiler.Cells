@@ -28,7 +28,11 @@ measure() {
 }
 at() { awk "BEGIN { printf \"%d %d\", $left + $1 * $density / 160, ${top:-0} + $2 * $density / 160 }"; }
 tap() { adb shell input tap $(at $1 $2); sleep 1; }
-twice() { local p=$(at $1 $2); adb shell "input tap $p; input tap $p"; sleep 1.5; }
+twice() {
+  local p=$(at $1 $2)
+  if [ "${API:-36}" -ge 33 ]; then adb shell "input tap $p; input tap $p"; else adb shell "input tap $p & input tap $p & wait"; fi # Starts slowly there.
+  sleep 1.5
+}
 key() { for k in "$@"; do adb shell input keyevent $k; done; sleep 1; }
 start() { adb shell monkey -p org.broiler.cells -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1; sleep 8; }
 shot() {
@@ -47,8 +51,11 @@ raw 225 1873; sleep 1; shot 01b-append-s
 raw 992 2179; sleep 1; shot 01c-enter
 tap 104 272; tap 300 93; sleep 1; raw 992 2179; sleep 1; shot 01d-enter-without-change
 
+# Type into a cell and leave it by touching another one. Type again and take a letter back.
 twice 296 272; raw 460 1865; raw 808 1712; shot 02-typed-by-touch
-raw 992 2179; shot 03-enter-by-touch
+tap 104 328; sleep 1; shot 03-touched-elsewhere
+twice 296 300; raw 460 1865; raw 808 1712; raw 992 2032; shot 03a-backspace
+raw 992 2179; sleep 1; shot 03b-enter-by-touch
 twice 200 700; adb shell input text low; sleep 1; shot 04-low-cell
 raw 992 2179; shot 05-low-entered
 tap 332 14; key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_ENTER; shot 06-validation
@@ -66,7 +73,7 @@ echo "process after Discard: $(adb shell pidof org.broiler.cells || echo none)"
 adb shell am force-stop org.broiler.cells; adb shell wm size 720x1280; adb shell wm density 320; sleep 3
 start; measure; shot 17-small
 tap 332 14; key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_ENTER; sleep 1; shot 18-small-validation
-echo "--- trace"; adb logcat -d -s CellsTrace:V | tr -d '\r' | sed -E 's/^[0-9-]+ ([0-9:.]+) .*CellsTrace: /\1 /' | uniq -c -f1 | cut -c1-120 | head -700
+echo "--- trace"; adb logcat -d -s CellsTrace:V | tr -d '\r' | grep -v invalidated | sed -E 's/^[0-9-]+ ([0-9:.]+) .*CellsTrace: /\1 /' | uniq -c -f1 | cut -c1-120 | head -700
 echo "--- crashes"; adb logcat -d -b crash | cut -c1-220 | head -60
 adb emu kill > /dev/null 2>&1
 
