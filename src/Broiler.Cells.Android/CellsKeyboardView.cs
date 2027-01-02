@@ -1,30 +1,33 @@
 using Android.Content;
 using Android.OS;
+using Android.Text;
 using Android.Views;
 using Android.Views.InputMethods;
+using Broiler.Cells.UI;
 using Broiler.Hosting.Android;
 using Broiler.UI;
+using Broiler.UI.Edit;
 using Java.Lang;
 
 namespace Broiler.Cells.Android;
 
 /// <summary>
 /// Connects the on-screen keyboard with the text box that has the focus. The view of the hosting package does this too, but
-/// it keeps a word that is being composed or corrected apart from the text. When the keyboard only marked a word and then
-/// confirmed it, the word was lost. Here such a word is ordinary text from the start, and only its place is remembered,
-/// like in Android's own text boxes. This view has the focus for that, and draws nothing.
+/// it reports a wrong cursor position, and it loses a word that the keyboard only marked and then confirmed. So this view
+/// has the focus instead. It draws nothing, and <see cref="ComposedText"/> does the work.
 /// </summary>
 internal sealed class CellsKeyboardView : View
 {
     private readonly AndroidBroilerView _view;
-    private UiElement? _textOwner;
-    private Connection? _connection;
+    private readonly System.Action<string> _type;
+    private ComposedText? _text;
     private (int Start, int End, int WordStart, int WordEnd) _reported;
 
-    public CellsKeyboardView(Context context, AndroidBroilerView view)
+    public CellsKeyboardView(Context context, AndroidBroilerView view, System.Action<string> type)
         : base(context)
     {
         _view = view;
+        _type = type;
         _view.Focusable = false;
         Focusable = true;
         FocusableInTouchMode = true;
@@ -32,115 +35,76 @@ internal sealed class CellsKeyboardView : View
             DefaultFocusHighlightEnabled = false;
     }
 
-    /// <summary>Whether the window is gone. The keyboard still says goodbye to it after that.</summary>
-    public bool IsClosed { get; set; }
+    /// <summary>Forgets the text box when the window is gone. The keyboard still says goodbye to it after that.</summary>
+    public void Close() => _text = null;
 
-    public override bool OnCheckIsTextEditor() => _textOwner is not null;
+    public override bool OnCheckIsTextEditor() => _text is not null;
 
-    public override IInputConnection? OnCreateInputConnection(EditorInfo? outAttrs) => _connection =
-        !IsClosed && _textOwner is not null && _view.OnCreateInputConnection(outAttrs) is { } editor ? new Connection(this, editor) : null;
+    public override IInputConnection? OnCreateInputConnection(EditorInfo? outAttrs)
+    {
+        if (_text is not { } text || outAttrs is null)
+            return null;
+        outAttrs.InputType = InputTypes.ClassText | InputTypes.TextFlagCapSentences | InputTypes.TextFlagMultiLine;
+        outAttrs.ImeOptions = ImeFlags.NoExtractUi;
+        (outAttrs.InitialSelStart, outAttrs.InitialSelEnd) = text.Selection;
+        return new Connection(this, text);
+    }
 
-    /// <summary>Shows the keyboard for the text box with this caret, tells it about a new position, or hides it.</summary>
+    /// <summary>Shows the keyboard for the text box with this cursor, tells it about a new position, or hides it.</summary>
     public void NotifyCaretChanged(UiTextCaretInfo? caret)
     {
-        if (caret is null)
+        if (caret?.Owner is not UiEdit box || Context?.GetSystemService(Context.InputMethodService) is not InputMethodManager keyboard)
         {
-            _textOwner = null;
+            _text = null;
             _view.NotifyCaretChanged(null);
             return;
         }
 
-        if (Context?.GetSystemService(Context.InputMethodService) is not InputMethodManager keyboard)
-            return;
-
-        bool isNew = !ReferenceEquals(_textOwner, caret.Owner);
-        if (isNew)
-            _connection = null;
-        var (wordStart, wordEnd) = _connection?.Word ?? (-1, -1);
-        var now = (caret.SelectionStart, caret.SelectionStart + caret.SelectionLength, wordStart, wordEnd);
-        if (isNew)
+        if (_text?.Box != box)
         {
-            _textOwner = caret.Owner;
+            _text = new ComposedText(box, _type);
+            _reported = (_text.Selection.Start, _text.Selection.End, -1, -1);
             RequestFocus();
             keyboard.RestartInput(this);
             keyboard.ShowSoftInput(this, ShowFlags.Implicit);
-        }
-        else if (_reported != now)
-        {
-            keyboard.UpdateSelection(this, now.Item1, now.Item2, wordStart, wordEnd);
+            return;
         }
 
+        var (wordStart, wordEnd) = _text.Word ?? (-1, -1);
+        var now = (_text.Selection.Start, _text.Selection.End, wordStart, wordEnd);
+        if (_reported == now)
+            return;
         _reported = now;
+        keyboard.UpdateSelection(this, now.Start, now.End, wordStart, wordEnd);
     }
 
-    private sealed class Connection(CellsKeyboardView view, IInputConnection editor) : BaseInputConnection(view, true)
+    private sealed class Connection(CellsKeyboardView view, ComposedText text) : BaseInputConnection(view, true)
     {
-        /// <summary>Where the word is that the keyboard still works on.</summary>
-        public (int Start, int End)? Word { get; private set; }
-
-        public override bool SetComposingRegion(int start, int end)
+        private bool Do(System.Action<ComposedText> action)
         {
-            Word = end > start ? (start, end) : null;
-            return !view.IsClosed;
-        }
-
-        public override bool SetComposingText(ICharSequence? text, int newCursorPosition)
-        {
-            if (view.IsClosed)
+            // The text box can be gone, or another one can have the focus by now.
+            if (view._text != text)
                 return false;
-            int start = Replace(text);
-            Word = text?.Length() > 0 ? (start, start + text.Length()) : null;
+            action(text);
+            view._view.InvalidateFrame();
             return true;
         }
 
-        public override bool CommitText(ICharSequence? text, int newCursorPosition)
-        {
-            if (view.IsClosed)
-                return false;
-            if (text?.ToString() == "\n")
-                editor.CommitText(text, newCursorPosition); // Enter, which does not replace anything.
-            else
-                Replace(text);
-            Word = null;
-            return true;
-        }
+        public override bool SetComposingRegion(int start, int end) => Do(t => t.Mark(start, end));
+        public override bool SetComposingText(ICharSequence? word, int newCursorPosition) => Do(t => t.Compose(word?.ToString() ?? string.Empty));
+        public override bool CommitText(ICharSequence? word, int newCursorPosition) => Do(t => t.Commit(word?.ToString() ?? string.Empty));
+        public override bool FinishComposingText() => Do(t => t.Finish());
+        public override bool DeleteSurroundingText(int beforeLength, int afterLength) => Do(t => t.Delete(beforeLength, afterLength));
+        public override bool SetSelection(int start, int end) => Do(t => t.Select(start, end));
+        public override bool PerformEditorAction(ImeAction editorAction) => Do(t => t.Commit("\n"));
 
-        public override bool FinishComposingText()
-        {
-            Word = null;
-            return !view.IsClosed;
-        }
-
-        /// <summary>Puts the text in place of the word, or of what is selected, and returns where it starts.</summary>
-        private int Replace(ICharSequence? text)
-        {
-            if (Word is { } word)
-                editor.SetSelection(word.Start, word.End);
-            int selected = editor.GetSelectedTextFormatted(default)?.Length() ?? 0;
-            int start = (editor.GetTextBeforeCursorFormatted(int.MaxValue, default)?.Length() ?? 0) - selected;
-            if (text?.Length() > 0)
-            {
-                editor.CommitText(text, 1);
-            }
-            else if (selected > 0)
-            {
-                editor.SetSelection(start + selected, start + selected);
-                editor.DeleteSurroundingText(selected, 0);
-            }
-
-            return start;
-        }
-
-        public override bool DeleteSurroundingText(int beforeLength, int afterLength)
-        {
-            Word = null;
-            return !view.IsClosed && editor.DeleteSurroundingText(beforeLength, afterLength);
-        }
-
-        public override bool SetSelection(int start, int end) => !view.IsClosed && editor.SetSelection(start, end);
-        public override bool PerformEditorAction(ImeAction editorAction) => !view.IsClosed && editor.PerformEditorAction(editorAction);
-        public override ICharSequence? GetTextBeforeCursorFormatted(int length, GetTextFlags flags) => view.IsClosed ? null : editor.GetTextBeforeCursorFormatted(length, flags);
-        public override ICharSequence? GetTextAfterCursorFormatted(int length, GetTextFlags flags) => view.IsClosed ? null : editor.GetTextAfterCursorFormatted(length, flags);
-        public override ICharSequence? GetSelectedTextFormatted(GetTextFlags flags) => view.IsClosed ? null : editor.GetSelectedTextFormatted(flags);
+        private string Text => text.Box.Text;
+        public override ICharSequence? GetTextBeforeCursorFormatted(int length, GetTextFlags flags) =>
+            new String(Text[System.Math.Max(0, text.Selection.Start - System.Math.Max(0, length))..text.Selection.Start]);
+        public override ICharSequence? GetTextAfterCursorFormatted(int length, GetTextFlags flags) =>
+            new String(Text[text.Selection.End..(text.Selection.End + System.Math.Clamp(length, 0, Text.Length - text.Selection.End))]);
+        public override ICharSequence? GetSelectedTextFormatted(GetTextFlags flags) =>
+            text.Box.HasSelection ? new String(Text[text.Selection.Start..text.Selection.End]) : null;
+        public override CapitalizationMode GetCursorCapsMode(CapitalizationMode reqModes) => TextUtils.GetCapsMode(Text, text.Selection.Start, reqModes);
     }
 }

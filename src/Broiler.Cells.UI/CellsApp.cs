@@ -5,6 +5,7 @@ using Broiler.Graphics;
 using Broiler.Graphics.Geometry;
 using Broiler.Graphics.RenderList;
 using Broiler.Graphics.Text;
+using Broiler.Input;
 using Broiler.Input.Keyboard;
 using Broiler.Input.Text;
 using Broiler.UI;
@@ -98,6 +99,7 @@ public sealed class CellsApp : IDisposable
     }
 
     private bool _isEnterDown;
+    private long _typed;
 
     public UiSession Session => _session;
     public CellsView View => _view;
@@ -132,6 +134,14 @@ public sealed class CellsApp : IDisposable
         bool handled = _session.DispatchInput(input) || CellsView.MoveFocusInDialog(_session, input);
         UpdateTooltip(input);
         return handled;
+    }
+
+    /// <summary>Types text that no key produced, such as a word from an on-screen keyboard.</summary>
+    public void Type(string text)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(text);
+        var header = new InputEventHeader(InputDeviceId.FromOpaqueValue("cells-text"), new InputTimestamp(++_typed, TimeSpan.TicksPerSecond, "text"), _typed);
+        Dispatch(UiInputEvent.FromTextInput(new TextInputEvent(header, text, InputEventSource.Synthetic)));
     }
 
     /// <summary>

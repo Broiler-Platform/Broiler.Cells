@@ -42,7 +42,7 @@ public sealed class MainActivity : Activity
             Broiler.Media.Image.Managed.ManagedImageCodecs.CreateCodecs()));
 
         _view = new AndroidBroilerView(this, CellsPalette.Canvas);
-        _keyboard = new CellsKeyboardView(this, _view);
+        _keyboard = new CellsKeyboardView(this, _view, text => _app?.Type(text));
         _host = new CellsUiHost(
             () => _view.ViewportSize,
             () => _view.Scale,
@@ -90,8 +90,7 @@ public sealed class MainActivity : Activity
 
     protected override void OnDestroy()
     {
-        if (_keyboard is not null)
-            _keyboard.IsClosed = true;
+        _keyboard?.Close();
         _view?.Dispose();
         _app?.Dispose();
         _host?.Dispose();
