@@ -8,6 +8,7 @@ using Broiler.UI.Button.Standard;
 using Broiler.UI.ColorDialog.Standard;
 using Broiler.UI.ComboBox.Standard;
 using Broiler.UI.Edit.Standard;
+using Broiler.UI.TabView.Standard;
 using Xunit;
 
 namespace Broiler.Cells.Tests;
@@ -131,6 +132,10 @@ public sealed class WorkspaceTests
         UiElement[] shown = [.. stage.View.Children.Where(CellsStage.IsShown)];
         Assert.All(shown, a => Assert.All(shown.Where(b => b != a), b => Assert.True(a.Bounds.Intersect(b.Bounds).IsEmpty, $"{a.GetType().Name} at {a.Bounds} covers {b.GetType().Name} at {b.Bounds}.")));
         Assert.All(shown, a => Assert.True(a.Bounds.Bottom <= height + 0.5, $"{a.GetType().Name} ends at {a.Bounds.Bottom}."));
+
+        // The worksheet tabs draw their captions even without a size.
+        var tabs = stage.Find<StandardTabView>("Worksheets");
+        Assert.True(CellsStage.IsShown(tabs) || tabs.Bounds.Top >= height, $"A tab is drawn at {tabs.Bounds}.");
 
         // What gave way comes back with the focus, and goes again.
         stage.Press("Enter");

@@ -119,7 +119,7 @@ public partial class CellsView
                 return true;
             room += height;
             foreach (var part in parts)
-                Place(part, BRect.Empty);
+                Place(part, new BRect(left, finalRect.Bottom + 1000, 0, 0)); // Outside, because some draw even without a size.
             return false;
         }
     }
