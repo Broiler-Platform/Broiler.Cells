@@ -26,9 +26,8 @@ change("src/Broiler.Cells.Android/MainActivity.cs", [
 change("src/Broiler.Cells.Android/CellsInsetLayout.cs", [
     ("            SetPadding(covered.Left, covered.Top, covered.Right, covered.Bottom);\n", f"            SetPadding(covered.Left, covered.Top, covered.Right, covered.Bottom);\n            {log}$\"covered {{covered.Left}},{{covered.Top}},{{covered.Right}},{{covered.Bottom}}\");\n"),
 ])
-methods = [("SetComposingRegion(int start, int end)", "mark {start}-{end}"), ("SetComposingText(ICharSequence? text, int newCursorPosition)", "compose '{text}' {newCursorPosition}"),
-    ("CommitText(ICharSequence? text, int newCursorPosition)", "commit '{text}' {newCursorPosition}"), ("FinishComposingText()", "finish"),
-    ("DeleteSurroundingText(int beforeLength, int afterLength)", "delete {beforeLength},{afterLength}")]
-change("src/Broiler.Cells.Android/CellsKeyboardView.cs",
-    [(f"        public override bool {name}\n        {{\n", f"        public override bool {name}\n        {{\n            {log}$\"keyboard: {text}\");\n") for name, text in methods]
-    + [("            keyboard.UpdateSelection(", f"            {log}$\"keyboard is told {{now}}\");\n            keyboard.UpdateSelection(")])
+change("src/Broiler.Cells.Android/CellsKeyboardView.cs", [
+    ("            action(text);\n", f"            action(text);\n            {log}$\"keyboard: {{what}} gives '{{text.Box.Text}}' {{text.Selection}} {{text.Word}}\");\n"),
+    ("Do(System.Action<ComposedText> action)", "Do(System.Action<ComposedText> action, [System.Runtime.CompilerServices.CallerMemberName] string what = \"\")"),
+    ("        keyboard.UpdateSelection(", f"        {log}$\"keyboard is told {{now}}\");\n        keyboard.UpdateSelection("),
+])

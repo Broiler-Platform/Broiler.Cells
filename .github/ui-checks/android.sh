@@ -80,7 +80,7 @@ adb emu kill > /dev/null 2>&1
 # The pictures as text, for readers who only have the log.
 sudo apt-get update -qq > /dev/null 2>&1; sudo apt-get install -y -qq imagemagick 2>&1 | tail -2
 for file in "$out"/*.png; do
-  convert "$file" -resize 45% -colors 48 "png8:$file.small" && echo "PICTURE $(basename "$file")" && base64 -w 4000 "$file.small" | sed 's/^/DATA /'
+  convert "$file" -resize 50% +dither -colors 128 "png8:$file.small" && echo "PICTURE $(basename "$file")" && base64 -w 4000 "$file.small" | sed 's/^/DATA /'
   rm -f "$file.small"
 done
 exit 0
